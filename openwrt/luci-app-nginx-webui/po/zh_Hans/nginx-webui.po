@@ -36,15 +36,6 @@ msgstr "已归档的清理警告"
 msgid "Automatic renewal"
 msgstr "自动续期"
 
-msgid "Backend host"
-msgstr "后端主机"
-
-msgid "Backend port"
-msgstr "后端端口"
-
-msgid "Backend protocol"
-msgstr "后端协议"
-
 msgid "Basic"
 msgstr "基本设置"
 
@@ -336,9 +327,6 @@ msgstr "会话超时（秒）"
 msgid "Site"
 msgstr "站点"
 
-msgid "Site ID"
-msgstr "站点 ID"
-
 msgid "Staging CA"
 msgstr "测试 CA"
 
@@ -379,13 +367,13 @@ msgid "Upload limit (MiB)"
 msgstr "上传限制（MiB）"
 
 msgid "Upstream connect timeout (s)"
-msgstr "连接后端超时（秒）"
+msgstr "连接上游超时（秒）"
 
 msgid "Upstream read timeout (s)"
-msgstr "读取后端超时（秒）"
+msgstr "读取上游超时（秒）"
 
 msgid "Upstream send timeout (s)"
-msgstr "发送到后端超时（秒）"
+msgstr "发送到上游超时（秒）"
 
 msgid "Use a dedicated UDP endpoint. TCP forwards bytes, including TLS, without routing by domain or path."
 msgstr "请为 UDP 分配专用端点。TCP 仅透传字节流（包括 TLS），不按域名或路径分流。"
@@ -452,3 +440,210 @@ msgstr "最早自动重试时间"
 
 msgid "Published certificate material is unavailable."
 msgstr "已发布的证书材料不可用。"
+
+msgid "Site name"
+msgstr "站点名称"
+
+msgid "1–64 letters, digits, underscores or hyphens; start with a letter or digit. Example: nas-home."
+msgstr "1–64 个英文字母、数字、下划线或连字符，以字母或数字开头。例如 nas-home。"
+
+msgid "Quick configuration"
+msgstr "快速配置"
+
+msgid "Path configuration"
+msgstr "路径配置"
+
+msgid "Root path"
+msgstr "根路径"
+
+msgid "Enable quick root path configuration"
+msgstr "启用快速根路径配置"
+
+msgid "Upstream host"
+msgstr "上游主机"
+
+msgid "Upstream port"
+msgstr "上游端口"
+
+msgid "Upstream protocol"
+msgstr "上游协议"
+
+msgid "Host parameter"
+msgstr "Host 参数"
+
+msgid "Host, WebSocket and path parameters"
+msgstr "Host、WebSocket 与路径额外参数"
+
+msgid "HTTPS and site parameters"
+msgstr "HTTPS 与站点额外参数"
+
+msgid "Duplicate path prefix."
+msgstr "该路径前缀已存在。"
+
+msgid "Site name is already in use."
+msgstr "站点名称已被使用。"
+
+msgid "Unmatched requests return 404."
+msgstr "未匹配的请求返回 404。"
+
+msgid "Path routes"
+msgstr "路径规则"
+
+msgid "Actions"
+msgstr "操作"
+
+msgid "Cancel"
+msgstr "取消"
+
+msgid "Confirm"
+msgstr "确定"
+
+msgid "Close"
+msgstr "关闭"
+
+msgid "Edit"
+msgstr "编辑"
+
+msgid "Details"
+msgstr "详情"
+
+msgid "No entries"
+msgstr "暂无记录"
+
+msgid "Check the highlighted field."
+msgstr "请检查标出的字段。"
+
+msgid "Remove"
+msgstr "移除"
+
+msgid "Parameter name"
+msgstr "参数名称"
+
+msgid "Value"
+msgstr "值"
+
+msgid "Add parameter"
+msgstr "添加参数"
+
+msgid "Unsupported, duplicate or invalid parameter."
+msgstr "参数不受支持、重复或值无效。"
+
+msgid "Select a listen address"
+msgstr "请选择监听地址"
+
+msgid "All IPv4 addresses"
+msgstr "所有 IPv4 地址"
+
+msgid "All IPv6 addresses"
+msgstr "所有 IPv6 地址"
+
+msgid "Currently unassigned"
+msgstr "当前未分配"
+
+msgid "Saved address"
+msgstr "已保存地址"
+
+msgid "Address suggestions are incomplete. Existing addresses are preserved; an upstream may be entered manually."
+msgstr "地址候选不完整。已保留原有地址，上游仍可手动填写。"
+
+msgid "Proxy instance"
+msgstr "代理实例"
+
+msgid "Configuration revisions"
+msgstr "配置版本"
+
+msgid "Components"
+msgstr "组件状态"
+
+msgid "DNS helper"
+msgstr "DNS 助手"
+
+msgid "Certificate scheduler"
+msgstr "证书调度器"
+
+msgid "Available"
+msgstr "可用"
+
+msgid "Unavailable"
+msgstr "不可用"
+
+msgid "Certificate ID"
+msgstr "证书 ID"
+
+msgid "Last job"
+msgstr "最近任务"
+
+msgid "View renewal log"
+msgstr "查看续期日志"
+
+msgid "Logs"
+msgstr "日志"
+
+msgid "Certificate renewal"
+msgstr "证书续期"
+
+msgid "Nginx access"
+msgstr "Nginx 访问"
+
+msgid "Nginx errors"
+msgstr "Nginx 错误"
+
+msgid "Unconfirmed"
+msgstr "未确认"
+
+msgid "Pending"
+msgstr "待处理"
+
+msgid "Succeeded"
+msgstr "成功"
+
+msgid "Failed"
+msgstr "失败"
+
+msgid "All certificates"
+msgstr "全部证书"
+
+msgid "Loading…"
+msgstr "加载中…"
+
+msgid "Time"
+msgstr "时间"
+
+msgid "Issuance"
+msgstr "签发"
+
+msgid "Deployment"
+msgstr "部署"
+
+msgid "TXT cleanup"
+msgstr "TXT 清理"
+
+msgid "Diagnostic"
+msgstr "诊断"
+
+msgid "HTTP status"
+msgstr "HTTP 状态码"
+
+msgid "Level"
+msgstr "级别"
+
+msgid "No log entries."
+msgstr "暂无日志记录。"
+
+msgid "Not collecting. Retained entries are shown below."
+msgstr "当前未采集，已有记录仍可查看。"
+
+msgid "Current collection state is unknown."
+msgstr "当前采集状态未知。"
+
+msgid "Certificate scheduler unavailable."
+msgstr "证书调度器不可用。"
+
+msgid "Refresh"
+msgstr "刷新"
+
+msgid "Site name / Stream rule ID"
+msgstr "站点名称 / Stream 规则 ID"
+
+msgid "No active site uses this material."
+msgstr "没有活动站点使用这份材料。"

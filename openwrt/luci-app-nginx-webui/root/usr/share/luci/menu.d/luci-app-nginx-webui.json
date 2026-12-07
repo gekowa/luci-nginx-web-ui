@@ -22,5 +22,8 @@
 	},
 	"admin/services/nginx-webui/certificates": {
 		"title": "Certificates", "order": 40, "action": { "type": "view", "path": "nginx-webui/certificates" }
+	},
+	"admin/services/nginx-webui/logs": {
+		"title": "Logs", "order": 50, "action": { "type": "view", "path": "nginx-webui/logs" }
 	}
 }

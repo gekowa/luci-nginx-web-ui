@@ -5,6 +5,7 @@
 
 const object = 'nginx-webui';
 const signatures = {
+	addressChoices: [], getLogs: ['source', 'limit', 'id'],
 	status: [], getDraft: [], saveDraft: ['revision', 'config'], apply: ['revision'], enableLast: [], stop: [],
 	listCerts: ['cursor'], getJob: ['jobID'], requestCert: ['action', 'id', 'domains', 'environment', 'autoRenew'],
 	setRenewal: ['id', 'enabled'], importCert: ['id', 'chainPEM', 'keyPEM'], removeCert: ['id'],

@@ -1,34 +1,68 @@
 'use strict';
 'require view';
 'require nginx-webui.editor as editor';
-
-async function rule(item, write) {
-	item = item || { protocol: 'tcp', timeoutSeconds: 60, listen: {}, backend: {} };
-	const rec = editor.record({ id: item.id, enabled: !!item.enabled, note: item.note, protocol: item.protocol,
-		listenHost: item.listen.host, listenPort: item.listen.port, backendHost: item.backend.host, backendPort: item.backend.port,
-		timeoutSeconds: item.timeoutSeconds }, write, _('Stream rule'));
-	rec.field('id', _('Rule ID'));
-	rec.field('enabled', _('Enabled'), { flag: true });
-	rec.field('note', _('Note'), { optional: true });
-	rec.field('protocol', _('Protocol'), { choices: ['tcp', 'udp'] });
-	rec.field('listenHost', _('Listen IP address'), { type: 'ipaddr("nomask")' });
-	rec.field('listenPort', _('Listen port'), { type: 'port' });
-	rec.field('backendHost', _('Backend host'), { type: 'host' });
-	rec.field('backendPort', _('Backend port'), { type: 'port' });
-	rec.field('timeoutSeconds', _('Session timeout (s)'), { type: 'and(uinteger,range(1,86400))' });
-	return { node: await rec.map.render(), read: async () => {
-		const v = await rec.read();
-		return { id: v.id, enabled: v.enabled === 'true', note: v.note || '', protocol: v.protocol,
-			listen: { host: v.listenHost, port: +v.listenPort }, backend: { host: v.backendHost, port: +v.backendPort }, timeoutSeconds: +v.timeoutSeconds };
-	} };
+'require nginx-webui.table as table';
+'require nginx-webui.addresses as addresses';
+function edit(s, write, data) {
+	const f = table.form(s, write),
+		l = table.form(s.listen, write),
+		b = table.form(s.backend, write);
+	f.field('id', _('Rule ID'));
+	f.field('enabled', _('Enabled'), { type: 'checkbox' });
+	f.field('note', _('Note'), { optional: true });
+	f.field('protocol', _('Protocol'), { choices: ['tcp', 'udp'] });
+	l.field('host', _('Listen IP address'), { choices: addresses.listeners(data, s.listen.host) });
+	l.field('port', _('Listen port'), { type: 'number', min: 1, max: 65535 });
+	b.field('host', _('Upstream host'), { hints: data.upstreams });
+	b.field('port', _('Upstream port'), { type: 'number', min: 1, max: 65535 });
+	f.field('timeoutSeconds', _('Session timeout (s)'), { type: 'number', min: 1, max: 86400 });
+	return table.dialog(
+		_('Stream rule'),
+		E('div', {}, [f.node, l.node, b.node]),
+		write
+			? () => {
+					f.valid();
+					l.valid();
+					b.valid();
+					s.listen.port = +s.listen.port;
+					s.backend.port = +s.backend.port;
+					s.timeoutSeconds = +s.timeoutSeconds;
+					return s;
+			  }
+			: null
+	);
 }
 return view.extend({
-	handleSave: null, handleSaveApply: null, handleReset: null,
-	render: function() {
+	handleSave: null,
+	handleSaveApply: null,
+	handleReset: null,
+	render: function () {
 		return editor.draftPage(_('TCP / UDP forwarding'), async (config, write) => {
-			const list = await editor.collection(config.streams, item => rule(item, write), _('Add Stream rule'), write);
-			return { node: E('div', {}, [E('p', {}, [_('Use a dedicated UDP endpoint. TCP forwards bytes, including TLS, without routing by domain or path.')]), list.node]),
-				read: async () => ({ streams: await list.read() }) };
+			const data = await addresses.load(write),
+				list = table.collection(config.streams || [], {
+					writable: write,
+					add: _('Add Stream rule'),
+					create: () => ({ id: '', protocol: 'tcp', timeoutSeconds: 60, listen: {}, backend: {} }),
+					edit: (s) => edit(s, write, data),
+					columns: [_('Rule ID'), _('Protocol'), _('Local endpoint'), _('Upstream host'), _('State')],
+					cells: (s) => [
+						s.id,
+						s.protocol.toUpperCase(),
+						table.endpoint(s.listen),
+						table.endpoint(s.backend),
+						s.enabled ? _('Enabled') : _('Disabled'),
+					],
+				});
+			return {
+				node: E('div', {}, [
+					E('p', {}, [
+						_('Use a dedicated UDP endpoint. TCP forwards bytes, including TLS, without routing by domain or path.'),
+					]),
+					addresses.warning(data, write),
+					list.node,
+				]),
+				read: () => ({ streams: list.read() }),
+			};
 		});
-	}
+	},
 });

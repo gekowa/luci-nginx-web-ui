@@ -75,24 +75,8 @@ function record(initial, writable, title) {
 	};
 }
 
-async function collection(items, create, label, writable) {
-	const root = E('div'), list = E('div'), editors = [];
-	root.appendChild(list);
-	async function add(item) {
-		const child = await create(item), box = E('div', { 'class': 'cbi-section' }, [child.node]);
-		editors.push(child);
-		if (writable) box.appendChild(button(_('Remove from draft'), () => {
-			editors.splice(editors.indexOf(child), 1);
-			box.remove();
-		}, 'cbi-button-remove'));
-		list.appendChild(box);
-	}
-	for (const item of items || []) await add(item);
-	if (writable) root.appendChild(button(label, () => add(null), 'cbi-button-add'));
-	return { node: root, read: () => Promise.all(editors.map(x => x.read())) };
-}
 
-function status(node, data) {
+function status(node, data, full) {
 	const c = data.components;
 	const parts = [
 		[_('Service / instance'), 'nginx-webui-proxy / ' + data.instance],
@@ -101,7 +85,15 @@ function status(node, data) {
 		[_('Active generation'), data.activeGeneration || '—'],
 		[_('Server draft revision'), data.draftRevision + (data.pending ? ' · ' + _('Pending application') : '')]
 	];
-	if (data.lastError) parts.push([_('Last error'), data.lastError]);
+	const section = (title, rows) => E('section', { 'class': 'cbi-section' }, [
+		E('h3', {}, [title]), E('table', { 'class': 'table' }, rows.map(([k,v]) =>
+			E('tr', { 'class': 'tr' }, [E('th', { 'class': 'th' }, [k]), E('td', { 'class': 'td' }, [String(v)])])))
+	]);
+	if (!full) {
+		node.replaceChildren(E('p', {}, [parts[1][1] + (data.pending ? ' · ' + _('Pending application') : '')]));
+		if (data.lastError) node.append(E('p', { 'class': 'alert-message warning' }, [data.lastError]));
+		return;
+	}
 	const warnings = [];
 	if (!c.nginx) warnings.push(_('Compatible Nginx is missing. Check packages for this firmware.'));
 	if (!c.tls) warnings.push(_('HTTPS support is missing. Check the compatible nginx-ssl variant; do not replace a running system Nginx.'));
@@ -109,7 +101,12 @@ function status(node, data) {
 	if (!c.acme) warnings.push(_('ACME client is missing. Install acme-acmesh from the matching firmware feed to issue or renew certificates.'));
 	if (!c.dnsHook) warnings.push(_('Private DNS helper is missing. Check the nginx-webui backend package.'));
 	if (!data.schedulerRunning) warnings.push(_('Certificate scheduler unavailable. Check private storage and restart the manager before issuing or renewing.'));
-	node.replaceChildren(E('dl', {}, parts.flatMap(p => [E('dt', {}, [p[0]]), E('dd', {}, [p[1]])])), ...warnings.map(w => E('p', { 'class': 'alert-message warning' }, [w])));
+	const components = [['Nginx',c.nginx], ['TLS',c.tls], ['Stream',c.stream], ['ACME',c.acme],
+		[_('DNS helper'),c.dnsHook], [_('Certificate scheduler'),data.schedulerRunning]];
+	node.replaceChildren(section(_('Proxy instance'),parts.slice(0,3)), section(_('Configuration revisions'),parts.slice(3)),
+		section(_('Components'), components.map(([k,v]) => [k,v ? _('Available') : _('Unavailable')])));
+	if (data.lastError) node.append(section(_('Last error'), [[_('Diagnostic'),data.lastError]]));
+	for (const warning of warnings) node.append(E('p', { 'class': 'alert-message warning' }, [warning]));
 }
 
 async function draftPage(title, build, controls) {
@@ -120,7 +117,7 @@ async function draftPage(title, build, controls) {
 	let refreshID = 0;
 	async function refresh() {
 		const id = ++refreshID;
-		try { const s = await api.call('status'); if (life.alive && id === refreshID) status(info, s); }
+		try { const s = await api.call('status'); if (life.alive && id === refreshID) status(info, s, controls); }
 		catch (e) { if (life.alive && id === refreshID) notice(info, e.message, true); }
 	}
 	life.resume.push(refresh);
@@ -184,4 +181,4 @@ function choices(select, rows, selected) {
 
 return baseclass.extend({ button: button, notice: notice, lifetime: lifetime, record: record,
 	authorizedPage: authorizedPage,
-	collection: collection, draftPage: draftPage, choices: choices, status: status });
+	 draftPage: draftPage, choices: choices, status: status });

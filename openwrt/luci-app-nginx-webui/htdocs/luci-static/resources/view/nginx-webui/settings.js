@@ -14,7 +14,7 @@ function listeners(config) {
 	}
 	for (const stream of config.streams || []) add(stream, stream.listen, stream.protocol.toUpperCase() + ' Stream');
 	return E('section', {}, [E('h3', {}, [_('Listeners in this draft')]), rows.length
-		? E('table', { 'class': 'table' }, [E('thead', {}, [E('tr', {}, [_('Rule ID'), _('Local endpoint'), _('Purpose'), _('State')].map(v => E('th', {}, [v])))]), E('tbody', {}, rows)])
+		? E('table', { 'class': 'table' }, [E('thead', {}, [E('tr', {}, [_('Site name / Stream rule ID'), _('Local endpoint'), _('Purpose'), _('State')].map(v => E('th', {}, [v])))]), E('tbody', {}, rows)])
 		: E('p', {}, [_('No draft listeners.')])]);
 }
 
