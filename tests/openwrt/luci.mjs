@@ -198,8 +198,11 @@ await withBrowser('OPERATOR',async({go,ev,field,click,wait,select,blockDiscovery
   await click(toggle);await click(button('Path configuration'));assert.equal(await ev("document.querySelector('.modal tbody').rows.length"),1);await wait(text('http://origin.example.test.:8081'));
   await click(button('Quick configuration'));await click(toggle);assert.equal(await ev(`(${control('Upstream host')}).value`),'origin.example.test');
   await click(button('Cancel'));assert.deepEqual(actual('getDraft'),saved);
-  await go('streams');await click(button('Add Stream rule'));await field(control('Upstream host'),'origin.example.test.');
-  assert.equal(await ev(`(${control('Upstream host')}).value`),'origin.example.test.');await click(button('Cancel'));
+  await go('streams');await click(button('Add Stream rule'));
+  for(const host of ['origin.example.test.','::ffff:0:c000:201']){
+    await field(control('Upstream host'),host);assert.equal(await ev(`(${control('Upstream host')}).value`),host);
+  }
+  await click(button('Cancel'));
   await go('certificates');await click(button('Import or replace certificate'));await click(button('Import PEM'));await wait(text('Both the full chain and private key are required.'));await click(button('Close'));assert.deepEqual(actual('getDraft'),saved);
   await go('settings');await wait(text('Editing draft revision'));
   if (env.TEST_TRAFFIC_INPUT) {

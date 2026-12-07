@@ -28,7 +28,8 @@ function upstreamHost(value) {
 	if (/^[0-9a-f:.]+$/i.test(value)) {
 		try {
 			if (value.includes(':')) {
-				if (!new URL('http://[' + value + ']/').hostname.startsWith('[::ffff:')) return true;
+				const canonical = new URL('http://[' + value + ']/').hostname;
+				if (!/^\[::ffff:[0-9a-f]+:[0-9a-f]+\]$/.test(canonical)) return true;
 			} else if (new URL('http://' + value + '/').hostname === value && /^\d+\.\d+\.\d+\.\d+$/.test(value)) return true;
 		} catch { /* Not an IP literal. */ }
 	}
