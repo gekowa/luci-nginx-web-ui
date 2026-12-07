@@ -47,10 +47,10 @@ function labels(rows) {
 }
 
 function options(rows, purpose, currentID) {
-	const choices = labels(rows.filter(row => eligible(row, purpose)));
+	const choices = rows ? labels(rows.filter(row => eligible(row, purpose))) : new Map();
 	const entries = Array.from(choices).sort((a, b) => a[1].localeCompare(b[1]));
 	entries.unshift(['', purpose === 'replace' ? _('New certificate ID') : _('-- Please choose --')]);
-	if (currentID && !choices.has(currentID)) entries.push([currentID, currentID + ' · ' + _('Not in current list')]);
+	if (currentID && !choices.has(currentID)) entries.push([currentID, rows ? currentID + ' · ' + _('Not in current list') : currentID]);
 	return entries;
 }
 

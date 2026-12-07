@@ -42,11 +42,15 @@ async function withBrowser(role, run) {
     const id=++seq; pending.set(id,{resolve,reject}); child.stdio[3].write(JSON.stringify({id, method,params,sessionId:sid})+'\0');
   });
   let rejectDiscovery=false, discoveryRequests=0;
+  let pauseCatalogue;
   function inspectRPC({requestId,request}) {
     let calls=[];
     if(request.postData){try{calls=[].concat(JSON.parse(request.postData));}catch{/* Not a JSON RPC. */}}
     const discovery=calls.some(c=>c?.method==='call' && c.params?.[1]==='nginx-webui' && c.params[2]==='addressChoices');
     if(discovery)discoveryRequests++;
+    if(pauseCatalogue && calls.some(c=>c?.method==='call' && c.params?.[1]==='nginx-webui' && c.params[2]==='listCerts')){
+      const paused=pauseCatalogue;pauseCatalogue=null;paused(requestId);return;
+    }
     return discovery && rejectDiscovery ? send('Fetch.failRequest',{requestId,errorReason:'Failed'}) : send('Fetch.continueRequest',{requestId});
   }
   child.stdio[4].setEncoding('utf8'); child.stdio[4].on('data',s=>{
@@ -116,12 +120,16 @@ async function withBrowser(role, run) {
       await pressed;
     }
     // Retain the widget, not its value, to also check discarded provider fields.
-    async function checkCleared(expr) {
+    async function checkCleared(expr, discarded = false) {
       const {result}=await send('Runtime.evaluate',{expression:`L.dom.findClassInstance(${expr})`});
       assert.ok(result.objectId,'expected a native LuCI widget');
       return async () => {
         const reply=await send('Runtime.callFunctionOn',{objectId:result.objectId,functionDeclaration:"function(){return this.getValue()===''}",returnByValue:true});
         assert.ok(reply.result.value,'discarded widget retained input');
+        if(discarded){
+          const released=await send('Runtime.callFunctionOn',{objectId:result.objectId,functionDeclaration:"function(){return !Object.hasOwn(L.dom.registry,this.node.getAttribute('data-idref'))}",returnByValue:true});
+          assert.ok(released.result.value,'discarded credential widget remained registered');
+        }
         await send('Runtime.releaseObject',{objectId:result.objectId});
       };
     }
@@ -130,9 +138,34 @@ async function withBrowser(role, run) {
       return nodes.find(n=>!n.ignored && n.name?.value===name && n.role?.value===role);
     };
     const observeDiscovery=()=>send('Fetch.enable',{patterns:[{urlPattern:'*ubus*',requestStage:'Request'}]});
+    async function interceptCatalogue(){
+      await observeDiscovery();
+      const paused=new Promise(resolve=>{pauseCatalogue=resolve;});
+      return async (fail=false)=>{
+        const requestId=await paused;
+        return fail ? send('Fetch.failRequest',{requestId,errorReason:'Failed'}) : send('Fetch.continueRequest',{requestId});
+      };
+    }
+    async function inspectRefresh(expr,release,unchanged){
+      const {result}=await send('Runtime.evaluate',{expression:`(()=>{const table=document.querySelector('#view table'),select=${expr},option=select.selectedOptions[0];select.focus();return ()=>[!table.isConnected,document.activeElement===select,select.selectedOptions[0]===option];})()`});
+      await release();
+      const until=Date.now()+8000;
+      for(;;){
+        const reply=await send('Runtime.callFunctionOn',{objectId:result.objectId,functionDeclaration:'function(){return this()}',returnByValue:true});
+        const [refreshed,focused,sameOption]=reply.result.value;
+        if(refreshed){
+          assert.ok(focused,'catalogue refresh detached the focused replacement selector');
+          if(unchanged)assert.ok(sameOption,'unchanged options were rebuilt under the picker');
+          break;
+        }
+        if(Date.now()>until)throw Error('Certificate catalogue did not refresh');
+        await sleep(100);
+      }
+      await send('Runtime.releaseObject',{objectId:result.objectId});
+    }
     const blockDiscovery=async blocked=>{rejectDiscovery=blocked;await (blocked?observeDiscovery():send('Fetch.disable'));};
     await click(button('Log in'));await wait(firewall?button('Add'):text('Editing draft revision'));
-    await run({go,ev,field,click,key,hitPoint,viewport,wait,language,select,confirmClick,checkCleared,blockDiscovery,observeDiscovery,discoveryCount:()=>discoveryRequests,accessible});
+    await run({go,ev,field,click,key,hitPoint,viewport,wait,language,select,confirmClick,checkCleared,interceptCatalogue,inspectRefresh,blockDiscovery,observeDiscovery,discoveryCount:()=>discoveryRequests,accessible});
   } finally {try {if(driver)driver('close');} finally {child.kill('SIGTERM');await closed;rmSync(dir,{recursive:true,force:true});}}
 }
 
@@ -197,9 +230,17 @@ async function certificateSelection() {
     openssl('genpkey','-algorithm','RSA','-pkeyopt','rsa_keygen_bits:2048','-out','2.key');
     openssl('pkey','-in','2.key','-pubout','-out','2.pub');
     openssl('x509','-in','1.crt','-set_serial','2','-preserve_dates','-force_pubkey','2.pub','-signkey','2.key','-out','2.crt');
+    const sans=Array.from({length:130},(_,i)=>'DNS:s'+i+'.'+domain).join(',');
+    openssl('req','-x509','-key','1.key','-days','2','-subj','/CN='+domain,
+      '-addext','basicConstraints=critical,CA:FALSE','-addext','subjectAltName='+sans,'-out','many.crt');
     const material = n => ({chainPEM:readFileSync(join(privateDir,n+'.crt'),'utf8'),keyPEM:readFileSync(join(privateDir,n+'.key'),'utf8')});
+    function importTest(args){
+      const r=actual('importCert',args);
+      if(r.id){assert.match(r.id,/^prd-[0-9a-f]{32}$/);ids.add(r.id);}
+      assert.ok(r.ok && r.id,'synthetic certificate import failed');
+    }
     const before = actual('getDraft');
-    await withBrowser('OPERATOR',async({go,ev,wait,click,field,select,confirmClick,checkCleared})=>{
+    await withBrowser('OPERATOR',async({go,ev,wait,click,field,select,confirmClick,checkCleared,interceptCatalogue,inspectRefresh})=>{
       await go('certificates');await wait(`!!document.querySelector('#view table')`);
       // A pending policy has no real leaf. Exercise its display/eligibility
       // contract without sending a DNS request or creating an ACME order.
@@ -226,16 +267,14 @@ async function certificateSelection() {
         }
       };
       await secrets('SecretId','SecretKey',true);
-      const discarded=await checkCleared(control('SecretKey'));
+      const discarded=await checkCleared(control('SecretKey'),true);
       await select(control('Provider'),'dnspod');await discarded();
       await secrets('Token ID','Token Key',true);await select(control('Provider'),'tencent');
       await secrets('SecretId','SecretKey',true);
       const closed=await checkCleared(control('SecretId'));await click(button('Close'));await closed();
       await click(button('Write-only DNS credentials'));await secrets('SecretId','SecretKey',false);await click(button('Close'));
 
-      for (const n of [1,2]) {
-        const r=actual('importCert',material(n));assert.ok(r.ok);assert.match(r.id,/^prd-[0-9a-f]{32}$/);ids.add(r.id);
-      }
+      for (const n of [1,2]) importTest(material(n));
       assert.equal(ids.size,2);const [first,second]=ids;
       assert.equal(actual('getDraft').revision,before.revision,'certificate operations must not save a draft');
       await go('sites');await click(button('Add site'));
@@ -253,15 +292,51 @@ async function certificateSelection() {
       await click(button('Confirm'));await click(button('Save draft'));await wait(text('Draft saved.'));
       const saved=actual('getDraft');
       assert.ok(saved.revision>before.revision);assert.equal(saved.config.sites.find(s=>s.id===site)?.certificateId,second);
+      const failRead=await interceptCatalogue();
       await go('sites');await click(editSite);await click(summary('HTTPS and site parameters'));
-      assert.equal(await ev(`(${picker}).value`),second);await click(button('Cancel'));
+      assert.equal(await ev(`(${picker}).value`),second);
+      assert.ok(!await ev(`(${picker}).selectedOptions[0].textContent.includes('Not in current list')`),'unread is not a missing certificate');
+      await failRead(true);await wait(`document.querySelector('.modal').innerText.includes('Certificate list unavailable')`);
+      await field(control('Listen port'),'28444');await click(button('Confirm'));
+      await wait(text('127.0.0.1:28444'));
+      await click(editSite);await click(summary('HTTPS and site parameters'));await field(control('Listen port'),'28445');
+      await click(button('Refresh certificate list'));
+      await wait(`(${picker}).selectedOptions[0].textContent.includes(${JSON.stringify(domain)})`);
+      assert.equal(await ev(`(${control('Listen port')}).value`),'28445');assert.equal(await ev(`(${picker}).value`),second);
+      await click(button('Cancel'));
 
       await go('certificates');await wait(`!!document.querySelector('#view table')`);
       const row=`Array.from(document.querySelectorAll('#view tbody tr')).find(r=>r.cells[0].textContent.startsWith(${JSON.stringify(domain)}) && r.cells[0].textContent.includes(${JSON.stringify(second)}))`;
       await click(`${row}?.querySelector('button')`);
       assert.ok(await ev(`document.querySelector('.modal h4').textContent.startsWith(${JSON.stringify(domain)}) && document.querySelector('.modal').innerText.includes(${JSON.stringify(second)})`));
       await confirmClick(button('Remove certificate'),second,domain,false);
-      await click(button('Close'));await click(button('Import or replace certificate'));
+      await click(button('Close'));
+      function catalogIDs(){
+        const result=new Set();let cursor;
+        do {
+          const page=actual('listCerts',{cursor});assert.ok(page.ok);
+          for(const row of page.certificates)result.add(row.id);
+          cursor=page.nextCursor;
+        } while(cursor);
+        return result;
+      }
+      const initialCatalog=catalogIDs();
+      for(const unchanged of [true,false]){
+        const release=await interceptCatalogue();
+        await click(button('Refresh certificate list'));await click(button('Import or replace certificate'));
+        await select(target,second);
+        if(!unchanged){
+          // Cross both the four-row page boundary and a SAN continuation. No
+          // unrelated certificate, policy or reference is changed.
+          for(const chain of ['many.crt','1.crt','1.crt','1.crt']){
+            importTest({chainPEM:readFileSync(join(privateDir,chain),'utf8'),keyPEM:readFileSync(join(privateDir,'1.key'),'utf8')});
+          }
+        }
+        await inspectRefresh(target,release,unchanged);
+        if(!unchanged)assert.ok(await ev(`${JSON.stringify([...ids])}.every(id=>Array.from((${target}).options).some(o=>o.value===id))`));
+        assert.equal(await ev(`(${target}).value`),second);await click(button('Close'));
+      }
+      await click(button('Import or replace certificate'));
       const pem=material(1), chain=control('Full certificate chain (PEM)'), key=control('Private key (PEM)');
       await field(chain,pem.chainPEM);await field(key,pem.keyPEM);
       const cleared=await checkCleared(key);await click(button('Close'));await cleared();
@@ -284,7 +359,8 @@ async function certificateSelection() {
         assert.equal(await ev(`(${picker}).value`),first);await click(button('Cancel'));
         assert.equal(actual('getDraft').config.sites.find(s=>s.id===site)?.certificateId,second);
       });
-      const catalogIDs=()=>actual('listCerts').certificates.map(r=>r.id), remaining=catalogIDs();
+      const remaining=catalogIDs(), expected=new Set([...initialCatalog,...ids]);expected.delete(first);
+      assert.deepEqual(remaining,expected,'all certificate IDs including continued rows');
       await field(chain,pem.chainPEM);await field(key,pem.keyPEM);await click(button('Import PEM'));
       await wait(text('This replacement target is no longer available.'));
       await wait(`(${target}).selectedOptions[0].textContent.includes('Not in current list')`);

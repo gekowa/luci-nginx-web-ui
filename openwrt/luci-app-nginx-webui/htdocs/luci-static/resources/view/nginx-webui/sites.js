@@ -79,12 +79,22 @@ function openSite(s, { creating, writable: write }, data, catalog, others) {
 			red.sync();
 		},
 	});
+	const savedID = s.certificateId;
 	const cert = tls.field('certificateId', _('Certificate'), {
 		choices: [''], when: () => s.tls,
-		validate: id => catalog.rows.some(r => r.id === id && certLabels.eligible(r, 'site')) ||
+		validate: id => (catalog.rows ? catalog.rows.some(r => r.id === id && certLabels.eligible(r, 'site')) : id === savedID) ||
 			_('Choose a certificate with available material.'),
 	});
-	const refresh = () => cert.setChoices(certLabels.options(catalog.rows, 'site', s.certificateId));
+	const lookup = E('div', { role: 'status' }), retry = editor.button(_('Refresh certificate list'), catalog.refresh);
+	const lookupBox = E('div', { class: 'cbi-value-field' }, [lookup, retry]);
+	cert.node.append(lookupBox);
+	function refresh() {
+		cert.setChoices(certLabels.options(catalog.rows, 'site', s.certificateId));
+		lookupBox.hidden = catalog.state === 'ready';
+		retry.hidden = catalog.state !== 'failed';
+		editor.notice(lookup, catalog.state === 'failed' ? _('Certificate list unavailable. Refresh to check the selected ID.') :
+			catalog.state === 'loading' ? _('Loading certificate list…') : '', catalog.state === 'failed');
+	}
 	refresh();
 	catalog.refreshers.add(refresh);
 	const jump = table.form(aux, write);
@@ -202,21 +212,29 @@ return view.extend({
 	render: function () {
 		return editor.draftPage(_('Reverse proxy sites'), async (config, write, life) => {
 			const data = await addresses.load(write),
-				catalog = { rows: [], refreshers: new Set() },
+				catalog = { rows: null, state: 'loading', refreshers: new Set(), refresh },
 				warning = E('div', { role: 'status' });
 			let serial = 0;
+			function publish(state) {
+				catalog.state = state;
+				for (const update of catalog.refreshers) update();
+			}
 			async function refresh() {
 				const n = ++serial,
 					alive = () => life.alive && n === serial;
+				publish('loading');
 				try {
 					const c = await api.catalogue(alive);
 					if (c && alive()) {
 						catalog.rows = c.rows;
-						catalog.refreshers.forEach((fn) => fn());
+						publish('ready');
 						editor.notice(warning, '', false);
 					}
 				} catch (e) {
-					if (alive()) editor.notice(warning, e.message, true);
+					if (alive()) {
+						publish('failed');
+						editor.notice(warning, e.message, true);
+					}
 				}
 			}
 			const sites = config.sites || [],

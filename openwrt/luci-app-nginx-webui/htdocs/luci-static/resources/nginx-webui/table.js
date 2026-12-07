@@ -155,6 +155,11 @@ function form(obj, writable) {
 		const pattern = options.pattern && new RegExp('^(?:' + options.pattern + ')$');
 		let entries = options.suggestions || options.choices, widget, target, disabled = !writable, manual = false;
 		const getValue = () => flag ? widget.isChecked() : widget.getValue() ?? '';
+		function choicePairs(value) {
+			const pairs = entries.map(x => Array.isArray(x) ? x : [x, x]);
+			if (!combo && value && !pairs.some(([key]) => key === value)) pairs.push([value, value]);
+			return pairs;
+		}
 		function render(value) {
 			const opts = { id, disabled, optional: !!options.optional,
 				datatype: flag ? null : options.datatype || (options.type === 'number' ? 'and(uinteger,range(' + options.min + ',' + options.max + '))' : 'string'),
@@ -164,8 +169,7 @@ function form(obj, writable) {
 				},
 			};
 			if (entries && !(combo && disabled)) {
-				const pairs = entries.map(x => Array.isArray(x) ? x : [x, x]);
-				if (!combo && value && !pairs.some(([key]) => key === value)) pairs.push([value, value]);
+				const pairs = choicePairs(value);
 				opts.sort = [...new Set(pairs.map(x => x[0]))];
 				widget = new (combo ? ui.Combobox : ui.Select)(value, Object.fromEntries(pairs), opts);
 			} else widget = flag ? new ui.Checkbox(value ? '1' : '0', opts) : new ui.Textfield(value, opts);
@@ -194,7 +198,21 @@ function form(obj, writable) {
 		}
 		const handle = { node: box, getValue,
 			setValue(v) { if (combo) render(v); else widget.setValue(flag ? (v ? '1' : '0') : v); obj[key] = getValue(); },
-			setChoices(next) { const value = getValue(); entries = next; render(value); obj[key] = getValue(); },
+			setChoices(next) {
+				const value = getValue();
+				entries = next;
+				if (target.matches('select')) {
+					// 23.05 ui.Select reads its native select for getValue/setValue but
+					// has no option-update API. Keep its control, listeners and focus.
+					const pairs = choicePairs(value);
+					if (options.optional && !pairs.some(([key]) => key === '')) pairs.unshift(['', _('-- Please choose --')]);
+					if (target.length === pairs.length && pairs.every(([key, label], i) =>
+						target.options[i].value === key && target.options[i].textContent === label)) return;
+					target.replaceChildren(...pairs.map(([key, label]) => new Option(label, key)));
+					widget.setValue(value);
+				} else render(value);
+				obj[key] = getValue();
+			},
 			setDisabled(v) { manual = v; syncField(); },
 			validate() {
 				if (disabled || flag) return true;

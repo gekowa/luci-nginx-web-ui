@@ -1,5 +1,6 @@
 'use strict';
 'require view';
+'require dom';
 'require ui';
 'require nginx-webui.rpc as api';
 'require nginx-webui.editor as editor';
@@ -47,11 +48,8 @@ return view.extend({
 	render: async function() {
 		const life = editor.lifetime(), write = await api.writable('manage-certificates');
 		const list = E('div'), info = E('div'), message = E('div', { role: 'status' }), readError = E('div', { role: 'status' });
-		let target, rows = [];
-		const targetWarning = E('div', { role: 'status' });
+		let target, targetWarning, importGate, staleTarget = false, rows = [];
 		const missingTarget = _('This replacement target is no longer available. Choose an existing certificate or explicitly choose a new ID.');
-		const importGate = E('fieldset');
-		let staleTarget = false;
 		function showTargetState() {
 			importGate.disabled = staleTarget;
 			editor.notice(targetWarning, staleTarget ? missingTarget : '', staleTarget);
@@ -66,11 +64,11 @@ return view.extend({
 			modalNotice = E('div', { role: 'status' });
 			return table.dialog(title, E('div', {}, [form, modalNotice]), null, null, () => {
 				modalNotice = null;
-				reset();
+				if (reset) reset();
 			});
 		}
-		function formAction(title, form, reset) {
-			forms.append(table.opener(title, () => openForm(title, form, reset)));
+		function formAction(title, open) {
+			forms.append(table.opener(title, () => open(title)));
 		}
 		function certificateRow(r, label) {
 			const details = table.opener(_('Details'), () => {
@@ -105,7 +103,7 @@ return view.extend({
 				notify(r.jobID ? _('Job accepted') + ': ' + r.jobID : _('Operation confirmed') + (r.id ? ': ' + r.id : ''), false);
 			} catch (e) {
 				if (life.alive) {
-					if (name === 'importCert' && args.id && e.code === 'not-found') {
+					if (name === 'importCert' && args.id && e.code === 'not-found' && active === modalNotice && target?.getValue() === args.id) {
 						staleTarget = true;
 						showTargetState();
 					}
@@ -197,7 +195,9 @@ return view.extend({
 			} catch (e) { if (alive()) editor.notice(readError, e.message, true); }
 		}
 		life.resume.push(refresh);
-		if (write) {
+		// Closing a LuCI modal unregisters its widgets. Build a fresh form on
+		// each open instead of reattaching controls with discarded bindings.
+		if (write) formAction(_('Write-only DNS credentials'), title => {
 			const providerFields = table.form({ provider: 'tencent' }, true), consent = table.form({}, true);
 			const email = textField(_('Contact email'), 'email'), pair = E('div');
 			let a, b;
@@ -210,7 +210,7 @@ return view.extend({
 				const legacy = provider.getValue() === 'dnspod';
 				a = textField(legacy ? _('Token ID') : _('SecretId'), 'password');
 				b = textField(legacy ? _('Token Key') : _('SecretKey'), 'password');
-				pair.replaceChildren(a.node, b.node);
+				dom.content(pair, [a.node, b.node]);
 			}
 			providerChanged();
 			const credentials = block(null, [providerFields.node, email.node, consent.node, E('p', {}, [secure]), pair]);
@@ -224,20 +224,19 @@ return view.extend({
 			}), editor.button(_('Remove stored credentials'), () => {
 				if (window.confirm(_('Remove the stored DNS credentials?'))) return mutate('setCredentials', { remove: true });
 			}, 'cbi-button-remove'));
-			formAction(_('Write-only DNS credentials'), credentials, () => {
-				email.clear(); terms.setValue(false); provider.setValue('tencent'); providerChanged();
-			});
-		}
-		if (write) {
+			return openForm(title, credentials, () => { email.clear(); a.clear(); b.clear(); });
+		});
+		if (write) formAction(_('Request certificate'), title => {
 			const fields = table.form({ environment: 'staging' }, true);
 			const domains = fields.field('domains', _('Domains, including wildcards (space separated)'));
 			const environment = fields.field('environment', _('CA environment'), { choices: [['staging', _('Staging CA')], ['production', _('Production CA')]] });
 			const auto = fields.field('autoRenew', _('Automatic renewal'), { type: 'checkbox' });
-			formAction(_('Request certificate'), block(null, [E('p', {}, [_('DNS-01 · RSA 2048. Renewal retains RSA. Staging certificates are not publicly trusted.')]), fields.node,
-				editor.button(_('Start issuance'), () => mutate('requestCert', { action: 'issue', domains: domains.getValue().trim().split(/\s+/), environment: environment.getValue(), autoRenew: auto.getValue() }))]),
-				() => { domains.setValue(''); auto.setValue(false); environment.setValue('staging'); });
-		}
-		if (write) {
+			return openForm(title, block(null, [E('p', {}, [_('DNS-01 · RSA 2048. Renewal retains RSA. Staging certificates are not publicly trusted.')]), fields.node,
+				editor.button(_('Start issuance'), () => mutate('requestCert', { action: 'issue', domains: domains.getValue().trim().split(/\s+/), environment: environment.getValue(), autoRenew: auto.getValue() }))]));
+		});
+		if (write) formAction(_('Import or replace certificate'), title => {
+			targetWarning = E('div', { role: 'status' });
+			importGate = E('fieldset');
 			const fields = table.form({}, true);
 			target = fields.field('id', _('Production certificate to replace'), {
 				optional: true, choices: certLabels.options(rows, 'replace'), change: () => {
@@ -257,8 +256,10 @@ return view.extend({
 			});
 			importGate.appendChild(importButton);
 			box.appendChild(importGate);
-			formAction(_('Import or replace certificate'), box, () => { chain.clear(); key.clear(); target.setValue(''); staleTarget = false; showTargetState(); });
-		}
+			return openForm(title, box, () => {
+				chain.clear(); key.clear(); target = targetWarning = importGate = null; staleTarget = false;
+			});
+		});
 		refresh();
 		const page = E('div', {}, [E('h2', {}, [_('Certificates')]), E('p', {}, [_('Certificate actions never save or apply the proxy draft. You can leave this page while a job runs.')]),
 			info, message, editor.button(_('Refresh certificate list'), refresh), readError, list, forms]);
