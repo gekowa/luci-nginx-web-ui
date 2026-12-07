@@ -7,6 +7,7 @@
 'require nginx-webui.addresses as addresses';
 'require nginx-webui.http-options as options';
 'require nginx-webui.tabs as tabs';
+'require nginx-webui.cert-labels as certLabels';
 
 function blank(prefix) {
 	return { prefix, scheme: 'http', backend: { host: '', port: '' } };
@@ -78,8 +79,12 @@ function openSite(s, { creating, writable: write }, data, catalog, others) {
 			red.sync();
 		},
 	});
-	const cert = tls.field('certificateId', _('Certificate'), { choices: [''], when: () => s.tls });
-	const refresh = () => editor.choices(cert, catalog.rows, s.certificateId);
+	const cert = tls.field('certificateId', _('Certificate'), {
+		choices: [''], when: () => s.tls,
+		validate: id => catalog.rows.some(r => r.id === id && certLabels.eligible(r, 'site')) ||
+			_('Choose a certificate with available material.'),
+	});
+	const refresh = () => cert.setChoices(certLabels.options(catalog.rows, 'site', s.certificateId));
 	refresh();
 	catalog.refreshers.add(refresh);
 	const jump = table.form(aux, write);

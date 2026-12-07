@@ -170,13 +170,6 @@ async function draftPage(title, build, controls) {
 	return authorizedPage(root, 'manage-proxy', write, life);
 }
 
-function choices(field, rows, selected) {
-	const entries = [['', _('-- Please choose --')]];
-	for (const r of rows) if (r.material) entries.push([r.id, r.id]);
-	if (selected && !entries.some(([id]) => id === selected)) entries.push([selected, selected + ' · ' + _('Not in current list')]);
-	field.setChoices(entries);
-}
-
 return baseclass.extend({ button: button, notice: notice, lifetime: lifetime, record: record,
 	authorizedPage: authorizedPage,
-	 draftPage: draftPage, choices: choices, status: status });
+	 draftPage: draftPage, status: status });

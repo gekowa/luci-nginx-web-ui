@@ -42,7 +42,7 @@ OPENWRT_SDK=/path/to/openwrt-sdk sh tests/openwrt/package.sh
 | --- | --- | --- |
 | `tests/openwrt/traffic.sh` | 用已安装的 LuCI 配置站点、路径、Stream，再检查真实 TLS、HTTP、WebSocket、TCP/UDP、端口归属和冲突回滚 | 独立 HTTP-only OpenWrt VM、`CURRENT_DIST`、浏览器测试账户、目标架构的 `TEST_TRACE443` |
 | `tests/openwrt/isolation.sh`、重启后的 `after-reboot` | 首装、升级、禁用和卸载不影响已运行的系统 Nginx | 两个版本的 IPK、原生站点、`TEST_CAPTURE`、独立证据目录 |
-| `tests/openwrt/luci.sh` | 中文界面、草稿和认证后读写权限 | Chromium、Node 22+、仅回环可达的测试 LuCI、独立只读与操作员账户 |
+| `tests/openwrt/luci.sh` | 中文界面、草稿、认证后读写权限、同域名证书选择和敏感字段清除 | Chromium、Node 22+、`TEST_AGENT_BROWSER`（agent-browser）、OpenSSL、仅回环可达的测试 LuCI、独立只读与操作员账户 |
 | `tests/openwrt/acme-staging.sh before/after` | 对照同一测试机、权威 DNS、指定 CA、任务及实际 TLS 指纹 | 明确授权的域名、独立 staging 账户、用户自己在 LuCI 发起签发；脚本不代为下单 |
 
 目标脚本需要 `ALLOW_DISPOSABLE_OPENWRT=yes`、固定 SSH 主机密钥的 `TEST_TRANSPORT`、独立取得的 `TEST_BOOT_ID` 等保护条件。具体参数以脚本为准。不要把单元测试、私有 CA 或 CI 构建成功描述为公网签发、实机安装或 WAN 可达的证明。

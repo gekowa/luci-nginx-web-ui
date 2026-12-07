@@ -54,6 +54,18 @@ msgstr "证书操作不会保存或应用代理草稿。任务进行时可以离
 msgid "Certificate names"
 msgstr "证书域名"
 
+msgid "Requested domains: %s"
+msgstr "申请域名：%s"
+
+msgid "Production"
+msgstr "生产环境"
+
+msgid "Staging"
+msgstr "测试环境"
+
+msgid "Choose a certificate with available material."
+msgstr "请选择有可用证书材料的证书。"
+
 msgid "Certificate scheduler unavailable. Check private storage and restart the manager before issuing or renewing."
 msgstr "证书调度器不可用。请检查私有存储并重启管理服务，再签发或续期。"
 

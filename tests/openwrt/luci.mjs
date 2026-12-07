@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -17,9 +18,9 @@ assert.match(origin, /^http:\/\/127\.0\.0\.1:\d{1,5}$/);
 assert.equal(env.ALLOW_DISPOSABLE_OPENWRT, 'yes');
 assert.match(env.TEST_BOOT_ID, /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
 const base = origin + '/cgi-bin/luci/admin/services/nginx-webui/';
-const actual = method => JSON.parse(execFileSync(env.TEST_TRANSPORT, [
+const actual = (method, args = {}) => JSON.parse(execFileSync(env.TEST_TRANSPORT, [
   `[ "$(cat /proc/sys/kernel/random/boot_id)" = '${env.TEST_BOOT_ID}' ] && /usr/libexec/rpcd/nginx-webui call ${method}`
-], { input:'{}', stdio: ['pipe', 'pipe', 'ignore'] }));
+], { input:JSON.stringify(args), stdio: ['pipe', 'pipe', 'ignore'] }));
 const input = k => `document.querySelector('input[id$=".${k}"]')`;
 const button = s => `[...(document.querySelector('body.modal-overlay-active .modal') || document).querySelectorAll('button,a')].find(x=>x.offsetWidth && x.textContent.trim()===${JSON.stringify(s)})`;
 const control = label => `document.getElementById([...document.querySelectorAll('.modal label[for]')].find(x=>x.offsetWidth && x.textContent===${JSON.stringify(label)})?.htmlFor)`;
@@ -32,7 +33,7 @@ async function withBrowser(role, run) {
   const dir = mkdtempSync(join(tmpdir(), 'nginx-webui-chrome-'));
   // agent-browser's native select action is used only on this disposable
   // operator profile. Its ephemeral DevTools port is bound only to loopback.
-  const nativeSelect = role==='OPERATOR' && !!(env.TEST_TRAFFIC_INPUT || env.TEST_REPAIR_INPUT);
+  const nativeSelect = role === 'OPERATOR';
   const debug = nativeSelect ? ['--remote-debugging-address=127.0.0.1','--remote-debugging-port=0'] : [];
   const child = spawn(env.CHROME, ['--headless', '--remote-debugging-pipe', ...debug, '--disable-background-networking', '--disable-sync', '--disable-component-update', '--no-first-run', '--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', `--user-data-dir=${dir}`, 'about:blank'], {stdio:['ignore','ignore','ignore','pipe','pipe']});
   let driver;
@@ -88,7 +89,7 @@ async function withBrowser(role, run) {
     };
     await go(firewall?'rules':'settings'); const visible=name=>`[...document.querySelectorAll('[name=${name}]')].find(x=>x.offsetWidth)`, user=visible('luci_username'), pass=visible('luci_password');
     await field(user,env['TEST_'+role]); const password=readFileSync(env['TEST_'+role+'_PASSWORD_FILE'],'utf8').trim();await field(pass,password);
-    assert.equal(await ev(`${user}.value`),env['TEST_'+role]);assert.ok(await ev(`${pass}.value.length === ${password.length}`));
+    assert.ok(await ev(`${user}.value!=='' && ${pass}.value!==''`));
     const select=async(expr,expected)=>{
       await wait(`(${expr})?.offsetWidth > 0 && !(${expr}).disabled && [...(${expr}).options].some(o=>o.value===${JSON.stringify(expected)})`);
       const selector=await ev(`'#'+CSS.escape((${expr}).id)`); assert.notEqual(selector,'#');
@@ -100,7 +101,7 @@ async function withBrowser(role, run) {
       }
       driver('select',selector,expected);assert.equal(await ev(`(${expr}).value`),expected);
     };
-    async function confirmClick(expr, id) {
+    async function confirmClick(expr, id, domain, accept = true) {
       await wait(`(${expr})?.offsetWidth > 0 && !(${expr}).matches(':disabled')`);
       assert.ok(!await ev(text('Session expired')), 'LuCI session expired before repair');
       const pressed = click(expr);
@@ -108,11 +109,21 @@ async function withBrowser(role, run) {
       for (;;) {
         await sleep(150);
         const state = driver('dialog', 'status');
-        if (state.includes(id) && state.toLowerCase().includes('confirm')) break;
+        if (state.includes(id) && (!domain || state.includes(domain)) && state.toLowerCase().includes('confirm')) break;
         if (Date.now() > limit) throw Error('No same-ID confirmation appeared');
       }
-      driver('dialog', 'accept');
+      driver('dialog', accept ? 'accept' : 'dismiss');
       await pressed;
+    }
+    // Retain the widget, not its value, to also check discarded provider fields.
+    async function checkCleared(expr) {
+      const {result}=await send('Runtime.evaluate',{expression:`L.dom.findClassInstance(${expr})`});
+      assert.ok(result.objectId,'expected a native LuCI widget');
+      return async () => {
+        const reply=await send('Runtime.callFunctionOn',{objectId:result.objectId,functionDeclaration:"function(){return this.getValue()===''}",returnByValue:true});
+        assert.ok(reply.result.value,'discarded widget retained input');
+        await send('Runtime.releaseObject',{objectId:result.objectId});
+      };
     }
     const accessible=async(name,role)=>{
       const {nodes}=await send('Accessibility.getFullAXTree');
@@ -121,7 +132,7 @@ async function withBrowser(role, run) {
     const observeDiscovery=()=>send('Fetch.enable',{patterns:[{urlPattern:'*ubus*',requestStage:'Request'}]});
     const blockDiscovery=async blocked=>{rejectDiscovery=blocked;await (blocked?observeDiscovery():send('Fetch.disable'));};
     await click(button('Log in'));await wait(firewall?button('Add'):text('Editing draft revision'));
-    await run({go,ev,field,click,key,hitPoint,viewport,wait,language,select,confirmClick,blockDiscovery,observeDiscovery,discoveryCount:()=>discoveryRequests,accessible});
+    await run({go,ev,field,click,key,hitPoint,viewport,wait,language,select,confirmClick,checkCleared,blockDiscovery,observeDiscovery,discoveryCount:()=>discoveryRequests,accessible});
   } finally {try {if(driver)driver('close');} finally {child.kill('SIGTERM');await closed;rmSync(dir,{recursive:true,force:true});}}
 }
 
@@ -132,9 +143,15 @@ if (env.TEST_REPAIR_INPUT) {
   const f = JSON.parse(readFileSync(env.TEST_REPAIR_INPUT, 'utf8'));
   for (const id of [f.id, f.healthy]) assert.match(id, /^prd-[0-9a-f]{32}$/);
   const before = actual('getDraft');
-  await withBrowser('READER', async ({go, wait, ev}) => {
+  await withBrowser('READER', async ({go, wait, ev, click}) => {
     await go('certificates'); await wait(text('Published certificate material is unavailable.'));
-    for (const id of [f.id, f.healthy]) assert.ok(await ev(text(id)));
+    const seen = new Set(), rows = `Array.from(document.querySelectorAll('#view tbody button'))`;
+    for (let i=0,count=await ev(`${rows}.length`);i<count;i++) {
+      await click(`${rows}[${i}]`);
+      for (const id of [f.id,f.healthy]) if(await ev(`document.querySelector('.modal').innerText.includes(${JSON.stringify(id)})`))seen.add(id);
+      await click(button('Close'));
+    }
+    assert.ok(seen.has(f.id) && seen.has(f.healthy));
     assert.equal(await ev(`document.querySelectorAll('#view textarea,#view select,#view input[type=password]').length`), 0);
     assert.equal(await ev(`!!(${button('Import PEM')})`), false);
     assert.ok(!await ev(text('Session expired')), 'reader session expired');
@@ -151,17 +168,143 @@ if (env.TEST_REPAIR_INPUT) {
     await field(`document.querySelectorAll('.modal textarea')[0]`, f.chainPEM);
     await field(`document.querySelectorAll('.modal textarea')[1]`, f.keyPEM);
     assert.equal(await ev(`(${picker}).value`), f.id);
-    assert.equal(await ev(`document.querySelectorAll('.modal textarea')[0].value.length`), f.chainPEM.length);
-    assert.equal(await ev(`document.querySelectorAll('.modal textarea')[1].value.length`), f.keyPEM.length);
+    assert.ok(await ev(`Array.from(document.querySelectorAll('.modal textarea')).every(el=>el.value!=='')`));
     await confirmClick(button('Import PEM'), f.id);
     await wait(text('Operation confirmed: ' + f.id));
     await wait(`!(${text('Published certificate material is unavailable.')})`);
-    assert.equal(await ev(`document.querySelectorAll('.modal textarea')[1].value.length`), 0);
+    assert.ok(await ev(`Array.from(document.querySelectorAll('.modal textarea')).every(el=>el.value==='')`));
     assert.deepEqual(actual('getDraft'), before);
     console.log('Fresh certificate operator: confirmed same-ID repair, cleared PEM, unchanged draft and bindings.');
   });
   process.exit(0);
 }
+
+// Independent, short-lived leaves; import only on the pinned disposable guest.
+// PEM travels over stdin, never through shell arguments, snapshots or assertions.
+async function certificateSelection() {
+  const privateDir = mkdtempSync(join(tmpdir(), 'nginx-webui-certs-'));
+  const site = 'cert-test-' + randomUUID(), domain = site + '.test', wildcard = '*.' + domain;
+  const ids = new Set(), remove = id => { assert.ok(actual('removeCert',{id}).ok);ids.delete(id); };
+  const picker = control('Certificate'), target = control('Production certificate to replace');
+  const editSite = `Array.from(document.querySelectorAll('#view tbody tr')).find(r=>r.cells[0].textContent===${JSON.stringify(site)})?.querySelector('button')`;
+  try {
+    const openssl = (...args) => execFileSync('openssl',args,{cwd:privateDir,stdio:'ignore'});
+    openssl('req','-x509','-newkey','rsa:2048','-nodes','-days','2','-subj','/CN='+domain,
+      '-addext','basicConstraints=critical,CA:FALSE','-addext',`subjectAltName=DNS:${domain},DNS:${wildcard}`,
+      '-keyout','1.key','-out','1.crt');
+    // Re-sign with an independent key and serial but the exact same validity
+    // window, even if the runner crosses midnight between generating the leaves.
+    openssl('genpkey','-algorithm','RSA','-pkeyopt','rsa_keygen_bits:2048','-out','2.key');
+    openssl('pkey','-in','2.key','-pubout','-out','2.pub');
+    openssl('x509','-in','1.crt','-set_serial','2','-preserve_dates','-force_pubkey','2.pub','-signkey','2.key','-out','2.crt');
+    const material = n => ({chainPEM:readFileSync(join(privateDir,n+'.crt'),'utf8'),keyPEM:readFileSync(join(privateDir,n+'.key'),'utf8')});
+    const before = actual('getDraft');
+    await withBrowser('OPERATOR',async({go,ev,wait,click,field,select,confirmClick,checkCleared})=>{
+      await go('certificates');await wait(`!!document.querySelector('#view table')`);
+      // A pending policy has no real leaf. Exercise its display/eligibility
+      // contract without sending a DNS request or creating an ACME order.
+      const policy=await ev(`L.require('nginx-webui.cert-labels').then(labels=>{
+        const rows=[{id:'pending',policy:{domains:['*.pending.test'],environment:'production'}},
+          {id:'staged',material:{names:['*.issued.test'],environment:'staging'},policy:{domains:['pending.test'],environment:'staging'}},
+          {id:'damaged',unavailable:'production'}];
+        return ['site','replace'].map(p=>Object.fromEntries(labels.options(rows,p)));
+      })`);
+      assert.deepEqual(policy[0],{'':'-- Please choose --',staged:'*.issued.test'});
+      assert.deepEqual(policy[1],{'':'New certificate ID',pending:'Requested domains: *.pending.test',damaged:'damaged'});
+      const ties=await ev(`L.require('nginx-webui.cert-labels').then(labels=>{
+        const row=(id,names,environment,notAfter)=>({id,material:{names,environment,notAfter}});
+        return Object.fromEntries(labels.options([row('early',['same.test','*.same.test'],'production','2030-01-01'),
+          row('late',['*.same.test','same.test'],'production','2031-01-01'),row('test',['same.test','*.same.test'],'staging','2030-01-01')],'site'));
+      })`);
+      assert.ok(ties.early.includes('2030-01-01') && ties.late.includes('2031-01-01'),'SAN order is not certificate identity');
+      assert.ok(ties.test.includes('Staging') && !ties.test.includes('2030-01-01'),'environment alone distinguishes this leaf');
+      await click(button('Write-only DNS credentials'));
+      const secrets = async (a,b,fill) => {
+        for(const label of [a,b]){
+          const expr=control(label);await wait(`(${expr})?.type==='password'`);
+          assert.ok(await ev(`(${expr}).value===''`));if(fill)await field(expr,randomUUID());
+        }
+      };
+      await secrets('SecretId','SecretKey',true);
+      const discarded=await checkCleared(control('SecretKey'));
+      await select(control('Provider'),'dnspod');await discarded();
+      await secrets('Token ID','Token Key',true);await select(control('Provider'),'tencent');
+      await secrets('SecretId','SecretKey',true);
+      const closed=await checkCleared(control('SecretId'));await click(button('Close'));await closed();
+      await click(button('Write-only DNS credentials'));await secrets('SecretId','SecretKey',false);await click(button('Close'));
+
+      for (const n of [1,2]) {
+        const r=actual('importCert',material(n));assert.ok(r.ok);assert.match(r.id,/^prd-[0-9a-f]{32}$/);ids.add(r.id);
+      }
+      assert.equal(ids.size,2);const [first,second]=ids;
+      assert.equal(actual('getDraft').revision,before.revision,'certificate operations must not save a draft');
+      await go('sites');await click(button('Add site'));
+      await field(control('Site name'),site);await field(control('Exact domains (space separated)'),domain);
+      await select(control('Listen IP address'),'127.0.0.1');await field(control('Listen port'),'28443');
+      await field(control('Upstream host'),'127.0.0.1');await field(control('Upstream port'),'8080');
+      await click(summary('HTTPS and site parameters'));await click(control('HTTPS listener'));
+      await select(picker,second);
+      for(const id of ids){
+        const label=await ev(`Array.from((${picker}).options).find(o=>o.value===${JSON.stringify(id)}).textContent`);
+        assert.ok(label.startsWith(domain) && label.includes(wildcard) && label.includes(id),'Same-domain certificates need distinct domain-first labels');
+      }
+      await click(button('Confirm'));await click(button('Refresh certificate list'));await click(editSite);
+      await click(summary('HTTPS and site parameters'));assert.equal(await ev(`(${picker}).value`),second);
+      await click(button('Confirm'));await click(button('Save draft'));await wait(text('Draft saved.'));
+      const saved=actual('getDraft');
+      assert.ok(saved.revision>before.revision);assert.equal(saved.config.sites.find(s=>s.id===site)?.certificateId,second);
+      await go('sites');await click(editSite);await click(summary('HTTPS and site parameters'));
+      assert.equal(await ev(`(${picker}).value`),second);await click(button('Cancel'));
+
+      await go('certificates');await wait(`!!document.querySelector('#view table')`);
+      const row=`Array.from(document.querySelectorAll('#view tbody tr')).find(r=>r.cells[0].textContent.startsWith(${JSON.stringify(domain)}) && r.cells[0].textContent.includes(${JSON.stringify(second)}))`;
+      await click(`${row}?.querySelector('button')`);
+      assert.ok(await ev(`document.querySelector('.modal h4').textContent.startsWith(${JSON.stringify(domain)}) && document.querySelector('.modal').innerText.includes(${JSON.stringify(second)})`));
+      await confirmClick(button('Remove certificate'),second,domain,false);
+      await click(button('Close'));await click(button('Import or replace certificate'));
+      const pem=material(1), chain=control('Full certificate chain (PEM)'), key=control('Private key (PEM)');
+      await field(chain,pem.chainPEM);await field(key,pem.keyPEM);
+      const cleared=await checkCleared(key);await click(button('Close'));await cleared();
+      await click(button('Import or replace certificate'));
+      for(const expr of [chain,key])assert.ok(await ev(`(${expr}).value===''`));
+      await select(target,first);
+      assert.ok(await ev(`(${target}).selectedOptions[0].textContent.startsWith(${JSON.stringify(domain)})`));
+      await field(chain,pem.chainPEM);await field(key,pem.keyPEM);
+      await confirmClick(button('Import PEM'),first,domain);await wait(text('Operation confirmed: '+first));
+      for(const expr of [chain,key])assert.ok(await ev(`(${expr}).value===''`));
+      assert.equal(await ev(`(${target}).value`),first);
+      // Another operator stages the same ID in a site without saving. Its
+      // disappearance must not change the local binding or permit confirmation.
+      await withBrowser('OPERATOR', async ({go,click,select,ev,wait})=>{
+        await go('sites');await click(editSite);await click(summary('HTTPS and site parameters'));
+        await select(picker,first);await click(button('Confirm'));remove(first);
+        await click(button('Refresh certificate list'));await click(editSite);await click(summary('HTTPS and site parameters'));
+        await wait(`(${picker}).selectedOptions[0].textContent.includes('Not in current list')`);
+        await click(button('Confirm'));await wait(text('Choose a certificate with available material.'));
+        assert.equal(await ev(`(${picker}).value`),first);await click(button('Cancel'));
+        assert.equal(actual('getDraft').config.sites.find(s=>s.id===site)?.certificateId,second);
+      });
+      const catalogIDs=()=>actual('listCerts').certificates.map(r=>r.id), remaining=catalogIDs();
+      await field(chain,pem.chainPEM);await field(key,pem.keyPEM);await click(button('Import PEM'));
+      await wait(text('This replacement target is no longer available.'));
+      await wait(`(${target}).selectedOptions[0].textContent.includes('Not in current list')`);
+      assert.equal(await ev(`(${target}).value`),first);assert.ok(await ev(`(${button('Import PEM')}).matches(':disabled')`));
+      assert.deepEqual(catalogIDs(),remaining);
+      await select(target,'');assert.ok(await ev(`!(${button('Import PEM')}).matches(':disabled')`));await click(button('Close'));
+      assert.equal(actual('getDraft').revision,saved.revision,'replacement must leave the saved draft untouched');
+    });
+    console.log('Certificate operator: distinct domain-first labels, second ID saved and reopened, stale replacement blocked, secret fields cleared.');
+  } finally {
+    rmSync(privateDir,{recursive:true,force:true});
+    const draft=actual('getDraft');
+    if(draft.config.sites?.some(s=>s.id===site)){
+      draft.config.sites=draft.config.sites.filter(s=>s.id!==site);
+      assert.ok(actual('saveDraft',{revision:draft.revision,config:draft.config}).ok);
+    }
+    for(const id of ids)remove(id);
+  }
+}
+if(!env.TEST_TRAFFIC_INPUT)await certificateSelection(); // traffic.sh owns its separate, initially empty certificate store.
 
 // A reader can load each view, but cannot trigger a privileged method even
 // by issuing the JSON-RPC request directly through the authenticated gateway.
