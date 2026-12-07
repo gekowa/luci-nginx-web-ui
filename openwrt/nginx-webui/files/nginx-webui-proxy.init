@@ -1,0 +1,29 @@
+#!/bin/sh /etc/rc.common
+# The manager restores the durable selection after opening the log socket.
+# A package boot/start must never execute an unconfirmed volatile run.conf.
+STOP=15
+
+start() {
+	/usr/sbin/nginx-webui proxy-restore
+}
+
+reload() {
+	/usr/sbin/nginx-webui proxy-restore
+}
+
+restart() {
+	/usr/sbin/nginx-webui proxy-restart
+}
+
+stop() {
+	if [ "${PKG_UPGRADE:-0}" = 1 ]; then
+		/usr/sbin/nginx-webui proxy-shutdown
+		return
+	fi
+	/usr/sbin/nginx-webui proxy-stop
+}
+
+shutdown() {
+	# Power-off is not an administrator request to change enablement intent.
+	/usr/sbin/nginx-webui proxy-shutdown
+}

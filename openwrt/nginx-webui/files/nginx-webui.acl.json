@@ -1,0 +1,14 @@
+{
+	"nginx-webui-read": {
+		"description": "View proxy configuration, status, certificates and jobs",
+		"read": { "ubus": { "nginx-webui": [ "status", "getDraft", "listCerts", "getJob" ] } }
+	},
+	"nginx-webui-proxy": {
+		"description": "Edit and operate the private proxy instance",
+		"write": { "ubus": { "nginx-webui": [ "saveDraft", "apply", "enableLast", "stop" ] } }
+	},
+	"nginx-webui-cert": {
+		"description": "Manage proxy certificates and DNS credentials",
+		"write": { "ubus": { "nginx-webui": [ "setCredentials", "importCert", "removeCert", "setRenewal", "requestCert" ] } }
+	}
+}

@@ -1,0 +1,454 @@
+msgid ""
+msgstr ""
+"Language: zh_Hans\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+
+msgid "-- Please choose --"
+msgstr "-- 请选择 --"
+
+msgid "ACME client is missing. Install acme-acmesh from the matching firmware feed to issue or renew certificates."
+msgstr "缺少 ACME 客户端。请从匹配固件的软件源安装 acme-acmesh 后再签发或续期。"
+
+msgid "ACME order"
+msgstr "ACME 订单"
+
+msgid "Access log (bounded, volatile)"
+msgstr "访问日志（易失存储，大小受限）"
+
+msgid "Active generation"
+msgstr "活动配置代"
+
+msgid "Add Stream rule"
+msgstr "添加 Stream 规则"
+
+msgid "Add path route"
+msgstr "添加路径规则"
+
+msgid "Add site"
+msgstr "添加站点"
+
+msgid "Apply saved revision"
+msgstr "应用已保存的修订版"
+
+msgid "Archived cleanup warning"
+msgstr "已归档的清理警告"
+
+msgid "Automatic renewal"
+msgstr "自动续期"
+
+msgid "Backend host"
+msgstr "后端主机"
+
+msgid "Backend port"
+msgstr "后端端口"
+
+msgid "Backend protocol"
+msgstr "后端协议"
+
+msgid "Basic"
+msgstr "基本设置"
+
+msgid "Both the full chain and private key are required."
+msgstr "请同时输入完整证书链和私钥。"
+
+msgid "CA environment"
+msgstr "CA 环境"
+
+msgid "Certificate"
+msgstr "证书"
+
+msgid "Certificate actions never save or apply the proxy draft. You can leave this page while a job runs."
+msgstr "证书操作不会保存或应用代理草稿。任务进行时可以离开此页。"
+
+msgid "Certificate names"
+msgstr "证书域名"
+
+msgid "Certificate scheduler unavailable. Check private storage and restart the manager before issuing or renewing."
+msgstr "证书调度器不可用。请检查私有存储并重启管理服务，再签发或续期。"
+
+msgid "Certificates"
+msgstr "证书管理"
+
+msgid "Client keepalive timeout (s)"
+msgstr "客户端 keepalive 超时（秒）"
+
+msgid "Compatible Nginx is missing. Check packages for this firmware."
+msgstr "缺少兼容的 Nginx。请检查与固件匹配的软件包。"
+
+msgid "Connections per worker"
+msgstr "每个工作进程的连接数"
+
+msgid "Contact email"
+msgstr "联系邮箱"
+
+msgid "DNS-01 · RSA 2048. Renewal retains RSA. Staging certificates are not publicly trusted."
+msgstr "DNS-01 验证，新申请使用 RSA 2048，续期保留 RSA。测试证书不受公共信任。"
+
+msgid "Disable automatic renewal"
+msgstr "关闭自动续期"
+
+msgid "Disabled"
+msgstr "已停用"
+
+msgid "Domains, including wildcards (space separated)"
+msgstr "域名（可含通配符，空格分隔）"
+
+msgid "Draft saved. The active generation was not changed."
+msgstr "草稿已保存，活动配置代未改变。"
+
+msgid "Editing draft revision"
+msgstr "正在编辑的草稿修订版"
+
+msgid "Enable automatic renewal"
+msgstr "开启自动续期"
+
+msgid "Enable last confirmed configuration"
+msgstr "启用上次确认的配置"
+
+msgid "Enabled"
+msgstr "已启用"
+
+msgid "Enter DNS tokens or PEM private keys only over trusted HTTPS or a loopback SSH tunnel. See the OpenWrt guide in the README."
+msgstr "仅通过可信 HTTPS 或回环地址的 SSH 隧道输入 DNS 令牌或 PEM 私钥。操作方法见 README 中的 OpenWrt 指南。"
+
+msgid "Enter both credential fields, a valid email, and accept the terms."
+msgstr "请填写两项凭据、有效邮箱，并接受服务条款。"
+
+msgid "Error log level"
+msgstr "错误日志级别"
+
+msgid "Exact domains (space separated)"
+msgstr "精确域名（空格分隔）"
+
+msgid "Full certificate chain (PEM)"
+msgstr "完整证书链（PEM）"
+
+msgid "Gzip compression"
+msgstr "Gzip 压缩"
+
+msgid "HTTP defaults"
+msgstr "HTTP 默认参数"
+
+msgid "HTTPS listener"
+msgstr "HTTPS 监听"
+
+msgid "HTTPS support is missing. Check the compatible nginx-ssl variant; do not replace a running system Nginx."
+msgstr "缺少 HTTPS 支持。请检查兼容的 nginx-ssl 软件包，不要替换正在运行的系统 Nginx。"
+
+msgid "I accept the Let’s Encrypt subscriber agreement"
+msgstr "我接受 Let’s Encrypt 订户协议"
+
+msgid "Import PEM"
+msgstr "导入 PEM"
+
+msgid "Import or replace certificate"
+msgstr "导入或替换证书"
+
+msgid "Job / action / phase"
+msgstr "任务编号 / 操作 / 阶段"
+
+msgid "Job accepted"
+msgstr "任务已受理"
+
+msgid "Job version"
+msgstr "任务版本"
+
+msgid "Last confirmed configuration enabled."
+msgstr "已启用上次确认的配置。"
+
+msgid "Last error"
+msgstr "最近一次错误"
+
+msgid "Legacy DNSPod token"
+msgstr "传统 DNSPod 令牌"
+
+msgid "Listen IP address"
+msgstr "监听 IP 地址"
+
+msgid "Listen port"
+msgstr "监听端口"
+
+msgid "Listeners are local endpoints. Check firewall and DNAT rules manually; redirected traffic may not reach this device. No firewall rules are changed."
+msgstr "监听端点位于本机。请手动检查防火墙及 DNAT，已重定向的流量可能不会到达本机。插件不会修改防火墙规则。"
+
+msgid "Longest prefix wins. Use / for an explicit fallback."
+msgstr "优先匹配最长前缀。需要兜底规则时请显式填写 /。"
+
+msgid "Master PID (procd)"
+msgstr "主进程 PID（procd）"
+
+msgid "Material (not proof of live deployment)"
+msgstr "已验证的证书材料（不表示已在线部署）"
+
+msgid "New certificate ID"
+msgstr "分配新证书 ID"
+
+msgid "Next attempt"
+msgstr "下次尝试"
+
+msgid "Nginx proxy"
+msgstr "Nginx 代理"
+
+msgid "No certificates or active policies."
+msgstr "当前没有证书或活动策略。"
+
+msgid "No confirmation from the manager. Refresh before retrying."
+msgstr "管理服务未确认结果。重试前请刷新状态。"
+
+msgid "No verified material yet."
+msgstr "尚无已验证的证书材料。"
+
+msgid "Not in current list"
+msgstr "不在当前列表中"
+
+msgid "Note"
+msgstr "备注"
+
+msgid "Open latest draft"
+msgstr "打开最新草稿"
+
+msgid "Operation confirmed"
+msgstr "操作已确认"
+
+msgid "Path prefix"
+msgstr "路径前缀"
+
+msgid "Path route"
+msgstr "路径规则"
+
+msgid "Pending application"
+msgstr "待应用"
+
+msgid "Private DNS helper is missing. Check the nginx-webui backend package."
+msgstr "缺少私有 DNS 辅助程序。请检查 nginx-webui 后端软件包。"
+
+msgid "Private key (PEM)"
+msgstr "私钥（PEM）"
+
+msgid "Production CA"
+msgstr "生产 CA"
+
+msgid "Production certificate to replace"
+msgstr "要替换的生产证书"
+
+msgid "Protocol"
+msgstr "协议"
+
+msgid "Provider"
+msgstr "凭据类型"
+
+msgid "Proxy"
+msgstr "代理"
+
+msgid "Proxy settings"
+msgstr "代理设置"
+
+msgid "Proxy stopped."
+msgstr "代理已停止。"
+
+msgid "Redirect HTTP to HTTPS"
+msgstr "将 HTTP 重定向到 HTTPS"
+
+msgid "Redirect listen IP"
+msgstr "跳转监听 IP"
+
+msgid "Redirect listen port"
+msgstr "跳转监听端口"
+
+msgid "Referenced by sites"
+msgstr "引用站点"
+
+msgid "Refresh certificate list"
+msgstr "刷新证书列表"
+
+msgid "Refresh status"
+msgstr "刷新状态"
+
+msgid "Remove certificate"
+msgstr "删除证书"
+
+msgid "Remove from draft"
+msgstr "从草稿移除"
+
+msgid "Remove stored credentials"
+msgstr "清除已保存的凭据"
+
+msgid "Remove the stored DNS credentials?"
+msgstr "确定清除已保存的 DNS 凭据吗？"
+
+msgid "Remove this certificate and its policy?"
+msgstr "确定删除此证书及其续期策略吗？"
+
+msgid "Renew now"
+msgstr "立即续期"
+
+msgid "Replace material for this certificate?"
+msgstr "确定替换此证书的材料吗？"
+
+msgid "Request certificate"
+msgstr "申请证书"
+
+msgid "Required for an HTTPS backend reached by IP. Use the DNS name on its trusted certificate."
+msgstr "通过 IP 连接 HTTPS 后端时必须填写后端可信证书上的 DNS 名称。"
+
+msgid "Retry deployment of held material"
+msgstr "重新部署已有证书材料"
+
+msgid "Retry issuance"
+msgstr "重试签发"
+
+msgid "Reverse proxy sites"
+msgstr "反向代理站点"
+
+msgid "Rule ID"
+msgstr "规则 ID"
+
+msgid "Running"
+msgstr "运行中"
+
+msgid "SHA-256 fingerprint"
+msgstr "SHA-256 指纹"
+
+msgid "Save credentials"
+msgstr "保存凭据"
+
+msgid "Save draft"
+msgstr "保存草稿"
+
+msgid "Saved revision applied."
+msgstr "已应用已保存的修订版。"
+
+msgid "SecretId"
+msgstr "SecretId"
+
+msgid "SecretKey"
+msgstr "SecretKey"
+
+msgid "Server draft revision"
+msgstr "服务端草稿修订版"
+
+msgid "Service / instance"
+msgstr "服务 / 实例"
+
+msgid "Session timeout (s)"
+msgstr "会话超时（秒）"
+
+msgid "Site"
+msgstr "站点"
+
+msgid "Site ID"
+msgstr "站点 ID"
+
+msgid "Staging CA"
+msgstr "测试 CA"
+
+msgid "Start issuance"
+msgstr "开始签发"
+
+msgid "Stop proxy"
+msgstr "停用代理"
+
+msgid "Stopped"
+msgstr "已停止"
+
+msgid "Stream rule"
+msgstr "Stream 规则"
+
+msgid "Stream support is missing. Check the matching nginx-mod-stream package."
+msgstr "缺少 Stream 支持。请检查同版本 nginx-mod-stream 软件包。"
+
+msgid "TCP / UDP forwarding"
+msgstr "TCP / UDP 转发"
+
+msgid "TLS verification name"
+msgstr "TLS 校验域名"
+
+msgid "TXT cleanup unconfirmed. Check these record names manually; do not delete unrelated TXT values:"
+msgstr "TXT 清理未确认。请手动核对以下记录名，不要删除无关的 TXT 值："
+
+msgid "Tencent Cloud API 3.0"
+msgstr "腾讯云 API 3.0"
+
+msgid "Token ID"
+msgstr "Token ID（令牌 ID）"
+
+msgid "Token Key"
+msgstr "Token Key（令牌密钥）"
+
+msgid "Upload limit (MiB)"
+msgstr "上传限制（MiB）"
+
+msgid "Upstream connect timeout (s)"
+msgstr "连接后端超时（秒）"
+
+msgid "Upstream read timeout (s)"
+msgstr "读取后端超时（秒）"
+
+msgid "Upstream send timeout (s)"
+msgstr "发送到后端超时（秒）"
+
+msgid "Use a dedicated UDP endpoint. TCP forwards bytes, including TLS, without routing by domain or path."
+msgstr "请为 UDP 分配专用端点。TCP 仅透传字节流（包括 TLS），不按域名或路径分流。"
+
+msgid "Use auto or 1–1024."
+msgstr "请输入 auto 或 1 到 1024 的整数。"
+
+msgid "Valid from"
+msgstr "生效时间"
+
+msgid "Valid until"
+msgstr "到期时间"
+
+msgid "WebSocket"
+msgstr "WebSocket"
+
+msgid "Worker diagnostic"
+msgstr "任务诊断"
+
+msgid "Worker processes"
+msgstr "工作进程数"
+
+msgid "Write-only DNS credentials"
+msgstr "只写 DNS 凭据"
+
+msgid "Your input is unchanged. Compare the latest draft in a new tab and re-enter the changes you want there."
+msgstr "当前输入已保留。请在新标签页打开最新草稿，对比后在新页重新填写需要的修改。"
+
+msgid "Another operation is in progress."
+msgstr "另一项操作正在进行。"
+
+msgid "HTTP redirect"
+msgstr "HTTP 跳转"
+
+msgid "Listeners in this draft"
+msgstr "本草稿中的监听"
+
+msgid "Local endpoint"
+msgstr "本机端点"
+
+msgid "Purpose"
+msgstr "用途"
+
+msgid "State"
+msgstr "状态"
+
+msgid "No draft listeners."
+msgstr "草稿中没有监听。"
+
+msgid "Could not verify current permissions."
+msgstr "无法确认当前权限。"
+
+msgid "Retry permission check"
+msgstr "重新检查权限"
+
+msgid "This replacement target is no longer available. Choose an existing certificate or explicitly choose a new ID."
+msgstr "要替换的证书已不存在。请选择现有证书，或明确选择分配新 ID。"
+
+msgid "Importing PEM removes this ACME policy and its automatic renewal as soon as the material is staged, even if deployment fails. Continue?"
+msgstr "PEM 材料一经暂存，即会移除此 ACME 策略及其自动续期，即使之后部署失败也不会恢复。是否继续？"
+
+msgid "Earliest automatic retry"
+msgstr "最早自动重试时间"
+
+msgid "Published certificate material is unavailable."
+msgstr "已发布的证书材料不可用。"

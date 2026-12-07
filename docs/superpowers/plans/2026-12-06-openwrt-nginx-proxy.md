@@ -6,7 +6,7 @@
 
 **Architecture:** Go 后端持有草稿、已生效配置和版本化证书。LuCI 通过受 ACL 限制的 rpcd 接口操作后端；procd 管理后台及独立 Nginx。业务流量不经过 Go，证书任务不占住 LuCI 请求。
 
-**Tech Stack:** OpenWrt 23.05 SDK、Go（兼容该分支 Go 1.21）、Nginx、LuCI JS、ubus/rpcd、procd、opkg、acme.sh 3.0.7 的 `dns_tencent`。
+**Tech Stack:** OpenWrt 23.05 SDK、Go（兼容该分支 Go 1.21）、Nginx、LuCI JS、ubus/rpcd、procd、opkg、acme.sh 3.0.7 DNS-01，兼容腾讯云及 DNSPod 传统 Token。
 
 **Spec:** [已确认的首版设计](../specs/2026-12-06-openwrt-nginx-proxy-design.md)。下文路径从仓库根目录算起；这是交付同一个插件的一个计划，配置、证书两条工作线汇入同一个发布事务。
 
@@ -16,7 +16,7 @@
 - `nginx-webui-proxy` / `proxy` 是插件 Nginx 的 procd 服务名/实例名，`nginx` 是系统服务。禁止按进程名发信号、调用系统 Nginx init、修改系统 Nginx/LuCI 配置或防火墙。安装升级可使用一次标准 rpcd 重载；日常操作不重载 rpcd。
 - 不探测、不预留 TCP 443。只有管理员启用监听时 Nginx 才实际绑定。配置内的重复监听检查与已启用 UDP 规则的归属检查，不是 TCP 预检。
 - 配置只接受固定字段。私有数据根目录 `/etc/nginx-webui/`，目录 `0700`，密钥/备份 `0600`；运行文件在 `/var/run/nginx-webui/`。不向浏览器、日志、进程参数泄露凭据或私钥。不新增管理 TCP 端口。
-- 不能以 `nginx -t`、HUP 返回值、ACME 进程退出码或模拟服务证明实际生效。不用另一固件的模块凑齐依赖。不把可选集群、负载均衡、DDNS、旧 DNSPod Token 加进首版。
+- 不能以 `nginx -t`、HUP 返回值、ACME 进程退出码或模拟服务证明实际生效。不用另一固件的模块凑齐依赖。不做集群、负载均衡、DDNS。两种 DNSPod 模式分别按对应协议认证；真实 DNS 测试只能操作明确授权的测试域名，不记录或使用已在对话中披露的凭据。
 
 ## Review Focus
 
@@ -98,8 +98,8 @@
 
 - [ ] `TestResumeDeployment`：ACME 返回一张新证书、第一次部署失败，重建任务队列并再跑；断言 `orders == 1`、最终已部署原新指纹、期间编辑的草稿仍未生效。`TestRenewWindow` 比较实际寿命三分之一两侧的时间、导入证书和关闭续期的证书。`TestCredentialRotation` 用运行中挑战和 dns_tencent 缓存副本验证拒绝并发替换、删除后不能再由旧值认证。
 - [ ] 运行 `go test ./internal/acme`，预期上述行为未实现而 FAIL。
-- [ ] 固定客户端 `/usr/lib/acme/client/acme.sh`，调用 `dns_tencent`；显式指定私有配置、证书目录、账户和 CA，以受限环境传凭据，绝不拼接 shell、不调用系统 hook 或发 `acme.renew`。限制账户工作区并处理其保存的密钥副本。设置邮箱/条款、单个及多 SAN/通配证书、定时开关、手动任务、授权错误和速率退避。按 X.509 到期窗口调度，不把 acme.sh 的 skip 当作续期成功；一张证书的申请、续期与待部署恢复不能重叠。共享账户的写入串行。
-- [ ] 持久化「签发中/待部署/已部署/失败」与去密的故障阶段；重启处理已获得的完整材料并恢复退避。分别报告 TXT 清理和部署，未能确认清理时提示记录名，不按名字批量删除 TXT。用真实 `dns_tencent` 的配置文件行为检查清密钥；外部 DNS 真链路在任务 8 验收，不用单元测试替代。
+- [ ] 固定客户端 `/usr/lib/acme/client/acme.sh`，通过私有 hook 完成 DNS-01，读取隔离的账户配置、目录和 CA 设置。支持腾讯云 API 3.0 及传统 Token；后者参照 3.0.7 `dns_dp` 对固定 HTTPS API 发送表单 POST，不将 `login_token` 放到子进程参数。指定 `--keylength 2048`，对签发与续期验证 RSA 位数。凭据类型显式选择、隔离存储，拒绝混填；清理仅针对此订单的 TXT 值/ID，不按记录名批量删除。不得用系统 hook 或广播 `acme.renew`。
+- [ ] 持久化签发、待部署、已部署、失败阶段及脱敏诊断。支持邮箱/条款、多 SAN/通配符、自动开关、手动操作、授权错误、按实际到期窗口调度、限流退避、重启接续，不把 ACME skip 当成功。共享账户写入串行，签发/部署恢复不重复下单。两类凭据都测认证格式、记录保留、清密钥、不泄露于命令行和日志；真实外部签发另行授权验收。
 - [ ] 运行 `go test ./internal/acme ./internal/cert ./internal/deploy`，预期 PASS；提交 `feat: renew DNSPod certificates and resume pending deployments`。
 
 ### Task 6: Go 服务、rpcd 适配及权限边界
@@ -108,7 +108,7 @@
 
 **Interfaces:** `api.Serve(ctx context.Context, paths api.Paths) error` 处理私有 Unix socket；同一二进制安装 rpcd exec 入口 `nginx-webui`，支持其 `list`/`call` 协议。对象 `nginx-webui` 暴露 `status/getDraft/listCerts/getJob`、`saveDraft/apply/enableLast/stop`、`setCredentials/importCert/removeCert/setRenewal/requestCert`。用固定类型传输 `revision`、`config`、`id` 与 `jobID`；系统只读状态返回 `instance, masterPID, activeGeneration, enabled, running, draftRevision, lastError`，不返回内部文件路径或账户缓存。
 
-首次申请用 `requestCert({action:"issue", domains, environment, autoRenew})` 返回新证书 ID 与 jobID；已知证书用 `{action:"renew"|"deploy", id}`。`importCert({id?, chainPEM, keyPEM})` 缺 ID 时创建，否则替换并检查所有引用域名；`setRenewal({id, enabled})` 只适用于 ACME 证书。首次 `setCredentials` 接收联系邮箱、条款确认、SecretId/SecretKey；替换及移除都不要求先读取原密钥。所有返回只含公开元数据、任务状态或脱敏错误。
+`requestCert({action:"issue", domains, environment, autoRenew})` 返回证书 ID 与 jobID；已有证书用 `{action:"renew"|"deploy", id}`。`importCert({id?, chainPEM, keyPEM})` 创建或替换并检查所有引用域名。`setRenewal({id, enabled})` 仅适用于 ACME 证书。`setCredentials` 接收邮箱、条款确认和显式 provider：腾讯云 API 3.0（SecretId/SecretKey）或 DNSPod 传统 Token（Token ID/Token Key）；替换与移除均不读取原密钥。只返回公开元数据、任务状态或脱敏错误。
 
 - [ ] `TestPublicResponses` 枚举全部只读返回，断言不含测试私钥与 SecretKey，并验证失败任务不泄密。`TestRPCContract` 验证保存冲突、删除已绑定证书返回站点 ID、停用与证书任务状态；越权在任务 8 通过真实 rpcd 会话验证，不能仅靠隐藏按钮。
 - [ ] 运行 `go test ./internal/api`，预期 FAIL。
@@ -123,6 +123,7 @@
 
 - [ ] 在隔离的 LuCI 23.05 建立验收用例：编辑上传限制并「保存」，活动代不变；「应用」后生效；另一个旧页面保存提示冲突。反代选已有证书；发起续期后离开再返回仍能看到结果。无写权限用户看不到可执行的写操作。
 - [ ] 在实际 LuCI 浏览器走上述路径，先记录功能尚不可用；实现 `form.JSONMap` 原生字段、申请/导入/替换证书、凭据只写、任务状态、冲突处理与独立的停用按钮。显示服务名、master PID、监听用途和手动防火墙提示；不猜测防火墙当前策略，不探测 443。不在浏览器持久存储密钥。
+- [ ] 证书页显式区分两种 DNSPod 凭据，展示新申请证书的 RSA 2048 算法，不向只读用户显示敏感字段。凭据、联调域名或示例值不得从开发者个人配置填入产品默认值。
 - [ ] 在相同环境复走用例：检查字段错误、后端保存失败不显示成功、只读权限、草稿冲突后不丢失当前输入、长任务不阻塞导航。保存浏览器观察结果；提交 `feat: manage proxy settings and certificates in native LuCI views`。
 
 ### Task 8: SDK 打包与真实目标验收
@@ -135,7 +136,7 @@
 - [ ] 写两个包配方、LuCI 翻译和 Go 构建规则。保留独立服务与用户配置；不硬拉可能替换已有变体的 Nginx，提示使用匹配源手动补齐。README 说明安装、卸载、证书备份含私密材料、缺模块诊断、手动 WAN 放行与 DNAT 区别、23.05 维护状态及用 `ubus call service list '{"name":"nginx-webui-proxy"}'` 查看代理身份。
 - [ ] 运行 `OPENWRT_SDK=… sh tests/openwrt/package.sh`（变量为真实 SDK 路径），检查包架构和依赖，在 23.05 x86/64 安装。`sh tests/openwrt/isolation.sh` 验证安装/升级/卸载、系统配置与防火墙不变、常规操作不重载 rpcd、进程 PID 与目标实例匹配、停用后不自启。确认安装未替换 Nginx、清除用户密钥或占用 443。
 - [ ] `sh tests/openwrt/traffic.sh`：隔离环境通过真实 LuCI 和业务客户端验证五项功能中的配置路径；实际 HTTPS 443 请求成功、无 443 预检、同 TLS 端口双域名、路径/查询串、WebSocket、TCP/UDP 同号、未知主机拒绝。用另一临时端口验证冲突回滚，比较原服务及代理旧站点可达性。
-- [ ] `sh tests/openwrt/acme-staging.sh`：使用独立 staging 账户/测试监听，真实测试域名申请根域+通配证书；事先放入无关 TXT，验证结束后原值保留、挑战值清理或明确告警。触发真实换证、比较新握手证书指纹；测试无效授权、部署失败及重启后的重试。全过程不改生产证书，不清除不属于测试的记录。记录固件、包版本、真实通过与未验证项；提交 `build: package and verify the OpenWrt 23.05 proxy plugin`。
+- [ ] 外部验收由管理员交付后在 LuCI 用轮换后的密钥自行执行：`acme-staging.sh` 的联调对象只限明确授权的单一测试域名、staging 账户、RSA 2048 和独立测试监听，不默认请求通配符或生产证书。用隔离 DNS/CA 夹具另测根域与通配符共用挑战名、保留无关 TXT、真实 TLS 握手换证、无效授权和部署失败后重试；明确区分本地 CA、真实客户端与公网未验证项。记录固件、包版本及证据；提交 `build: package and verify the OpenWrt 23.05 proxy plugin`。
 
 ## 验收记录边界
 
