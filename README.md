@@ -4,7 +4,7 @@
 
 **[下载最新 Release](https://github.com/gekowa/luci-nginx-web-ui/releases/latest)** · [安装](#安装) · [添加第一个站点](#添加第一个站点) · [证书与自动续期](#证书与自动续期) · [开发与发布](docs/development.md)
 
-下方操作图和日志页对应当前源码；已发布的 `1.0.0-4` 仍使用旧版编辑界面。
+下方操作图从 `1.0.0-5` 起适用；从 `1.0.0-4` 升级时，请同时更新后端和 LuCI 两个包。
 
 ## 安装
 
@@ -34,10 +34,10 @@ opkg list-installed | grep -E '^nginx($|[- ])'
 
 打开 [GitHub Releases](https://github.com/gekowa/luci-nginx-web-ui/releases)，在同一版本的 **Assets** 下载 `nginx-webui_…_x86_64.ipk`、`luci-app-nginx-webui_…_all.ipk` 和 `SHA256SUMS`。不要下载 *Source code* 作为安装包。
 
-在电脑上把这三个文件放在同一目录，运行 `sha256sum -c SHA256SUMS`（macOS：`shasum -a 256 -c SHA256SUMS`）。校验通过后，把两个 IPK 通过 SCP 上传到路由器 `/tmp/`。以 `v1.0.0-4` 为例，在**路由器**执行：
+在电脑上把这三个文件放在同一目录，运行 `sha256sum -c SHA256SUMS`（macOS：`shasum -a 256 -c SHA256SUMS`）。校验通过后，把两个 IPK 通过 SCP 上传到路由器 `/tmp/`。以 `v1.0.0-5` 为例，在**路由器**执行：
 
 ```sh
-opkg install /tmp/nginx-webui_1.0.0-4_x86_64.ipk /tmp/luci-app-nginx-webui_1.0.0-4_all.ipk
+opkg install /tmp/nginx-webui_1.0.0-5_x86_64.ipk /tmp/luci-app-nginx-webui_1.0.0-5_all.ipk
 ```
 
 刷新或重新登录 LuCI，打开 **服务 → Nginx 代理**。安装和升级会让 rpcd 重新注册一次；日常保存、应用和续期不重载 rpcd。升级时也请成对安装，不要混用不同版本的后端与前端。
