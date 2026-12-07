@@ -20,7 +20,7 @@ go build ./cmd/...
 仅编译 Go 命令不会构建 LuCI 或生成 IPK。修改 Nginx 渲染器时，可在具备 Nginx、HTTP TLS 和 Stream 的隔离 Linux 环境中运行：
 
 ```sh
-go test -count=1 -v -run '^Test(HostBoundary|ProxyFeatures|Stream|HTTPUploadBoundary)$' ./internal/nginx
+go test -count=1 -v -run '^Test(HostBoundary|ProxyFeatures|Stream|HTTPUploadBoundary|HTTPOptionTraffic)$' ./internal/nginx
 ```
 
 核对输出中的 PASS / SKIP。需要动态 Stream 模块时把 `NGINX_STREAM_MODULE` 指向该 Nginx 版本的模块文件。运行目标类测试之前，先阅读对应脚本的前置条件；不要在日常使用的路由器上试跑。

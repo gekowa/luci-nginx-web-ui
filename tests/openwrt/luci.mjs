@@ -15,7 +15,9 @@ const actual = method => JSON.parse(execFileSync(env.TEST_TRANSPORT, [
   `[ "$(cat /proc/sys/kernel/random/boot_id)" = '${env.TEST_BOOT_ID}' ] && /usr/libexec/rpcd/nginx-webui call ${method}`
 ], { input:'{}', stdio: ['pipe', 'pipe', 'ignore'] }));
 const input = k => `document.querySelector('input[id$=".${k}"]')`;
-const button = s => `[...document.querySelectorAll('button,a')].find(x=>x.offsetWidth && x.textContent.trim()===${JSON.stringify(s)})`;
+const button = s => `[...(document.querySelector('body.modal-overlay-active .modal') || document).querySelectorAll('button,a')].find(x=>x.offsetWidth && x.textContent.trim()===${JSON.stringify(s)})`;
+const control = label => `document.getElementById([...document.querySelectorAll('.modal label[for]')].find(x=>x.offsetWidth && x.textContent===${JSON.stringify(label)})?.htmlFor)`;
+const summary = label => `[...document.querySelectorAll('.modal summary')].find(x=>x.offsetWidth && x.textContent===${JSON.stringify(label)})`;
 const text = s => `document.body.innerText.includes(${JSON.stringify(s)})`;
 
 async function withBrowser(role, run) {
@@ -95,20 +97,21 @@ if (env.TEST_REPAIR_INPUT) {
     assert.ok([-32002,6].includes(denied), 'reader importCert must be denied by rpcd');
     console.log('Fresh authenticated reader: damaged and healthy IDs visible; no repair/secret controls.');
   });
-  await withBrowser('OPERATOR', async ({go, wait, ev, select, field, confirmClick}) => {
+  await withBrowser('OPERATOR', async ({go, wait, ev, select, field, click, confirmClick}) => {
     await go('certificates'); await wait(text('Published certificate material is unavailable.'));
+    await click(button('Import or replace certificate'));
     const picker = `document.querySelector('select:has(option[value="${f.id}"])')`;
     await wait(`!!(${picker}) && [...(${picker}).options].some(o=>o.value===${JSON.stringify(f.healthy)})`);
     await select(picker, f.id);
-    await field(`document.querySelectorAll('#view textarea')[0]`, f.chainPEM);
-    await field(`document.querySelectorAll('#view textarea')[1]`, f.keyPEM);
+    await field(`document.querySelectorAll('.modal textarea')[0]`, f.chainPEM);
+    await field(`document.querySelectorAll('.modal textarea')[1]`, f.keyPEM);
     assert.equal(await ev(`(${picker}).value`), f.id);
-    assert.equal(await ev(`document.querySelectorAll('#view textarea')[0].value.length`), f.chainPEM.length);
-    assert.equal(await ev(`document.querySelectorAll('#view textarea')[1].value.length`), f.keyPEM.length);
+    assert.equal(await ev(`document.querySelectorAll('.modal textarea')[0].value.length`), f.chainPEM.length);
+    assert.equal(await ev(`document.querySelectorAll('.modal textarea')[1].value.length`), f.keyPEM.length);
     await confirmClick(button('Import PEM'), f.id);
     await wait(text('Operation confirmed: ' + f.id));
     await wait(`!(${text('Published certificate material is unavailable.')})`);
-    assert.equal(await ev(`document.querySelectorAll('#view textarea')[1].value.length`), 0);
+    assert.equal(await ev(`document.querySelectorAll('.modal textarea')[1].value.length`), 0);
     assert.deepEqual(actual('getDraft'), before);
     console.log('Fresh certificate operator: confirmed same-ID repair, cleared PEM, unchanged draft and bindings.');
   });
@@ -119,10 +122,11 @@ if (env.TEST_REPAIR_INPUT) {
 // by issuing the JSON-RPC request directly through the authenticated gateway.
 await withBrowser('READER',async({go,ev,wait,language})=>{
   await language('zh-CN');
-  for(const [page,label] of [['settings','基本设置'],['sites','反向代理站点'],['streams','TCP / UDP 转发'],['certificates','证书管理']]) {
+  for(const [page,label] of [['settings','基本设置'],['sites','反向代理站点'],['streams','TCP / UDP 转发'],['certificates','证书管理'],['logs','证书续期']]) {
     await go(page);await wait(text(label));await wait(`document.documentElement.lang==='zh-cn' || document.documentElement.lang==='zh-CN'`);
     assert.ok(await ev(text('Nginx 代理')), 'localized service menu');
-    if(page==='certificates')await wait(`document.querySelectorAll('#view fieldset h3').length || document.querySelector('#view').innerText.includes('没有证书') || document.querySelector('#view').innerText.includes('暂无证书')`);
+    if(page==='certificates')await wait("!!document.querySelector('#view table')");
+    else if(page==='logs'){await wait(`document.querySelector('#view table') || ${text('暂无日志记录。')}`);continue;}
     else await wait(text('正在编辑的草稿修订版'));
     assert.equal(await ev(`document.querySelectorAll('#view input:not(:disabled),#view textarea,#view select:not(:disabled)').length`),0);
     for(const action of ['保存草稿','应用已保存的修订版','添加站点','添加 Stream 规则','保存凭据','导入 PEM'])assert.equal(await ev(`!!(${button(action)})`),false);
@@ -130,8 +134,13 @@ await withBrowser('READER',async({go,ev,wait,language})=>{
   }
   const call=(name,args)=>ev(`fetch('/ubus/',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'call',params:[L.env.sessionid,'nginx-webui',${JSON.stringify(name)},${JSON.stringify(args)}]})}).then(r=>r.json()).then(m=>m.error?.code ?? m.result?.[0])`);
   assert.equal(await call('listCerts',{}),0);
+  assert.equal(await call('getLogs',{source:'access',limit:1}),0);assert.ok([-32002,6].includes(await call('addressChoices',{})));
   for(const [name,args] of [['apply',{revision:0}],['importCert',{}],['setCredentials',{}]])assert.ok([-32002,6].includes(await call(name,args)),name+' must be denied by rpcd');
   console.log('Authenticated reader: listCerts allowed; proxy and certificate methods denied.');
+});
+if(env.TEST_CERT_OPERATOR)await withBrowser('CERT_OPERATOR',async({go,ev,wait})=>{
+  await go('sites');await wait(text('Editing draft revision'));assert.equal(await ev(`!!(${button('Add site')})`),false);
+  const denied=await ev(`fetch('/ubus/',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'call',params:[L.env.sessionid,'nginx-webui','addressChoices',{}]})}).then(r=>r.json()).then(m=>m.error?.code??m.result?.[0])`);assert.ok([-32002,6].includes(denied));await go('certificates');await wait(text('Import or replace certificate'));console.log('Certificate-only operator cannot enumerate network candidates.');
 });
 await withBrowser('OPERATOR',async({go,ev,field,click,wait,select})=>{
   const before=actual('getDraft'),old=actual('status');assert.ok(before.ok&&old.ok);
@@ -141,38 +150,50 @@ await withBrowser('OPERATOR',async({go,ev,field,click,wait,select})=>{
   await field(input('uploadLimitMiB'),String(limit));await click(button('Save draft'));await wait(text('Draft saved.'));
   const saved=actual('getDraft');assert.ok(saved.revision>before.revision);assert.equal(saved.config.http.uploadLimitMiB,limit);assert.equal(actual('status').activeGeneration,old.activeGeneration);
   assert.equal(saved.config.basic.workerConnections,connections);
+  // Both cancel levels and both views of / operate on a single unsaved transaction.
+  await go('sites');await click(button('Add site'));await field(control('Upstream host'),'origin.example.test');await field(control('Upstream port'),'8080');
+  await click(button('Path configuration'));await wait(text('http://origin.example.test:8080'));await click(button('Edit'));
+  await field(control('Upstream host'),'unused.example.test');await click(button('Cancel'));await wait(text('http://origin.example.test:8080'));
+  assert.equal(await ev('document.activeElement.textContent'),'Edit');
+  await click(button('Add path route'));await field(control('Path prefix'),'/');await field(control('Upstream host'),'other.test');await field(control('Upstream port'),'8081');await click(button('Confirm'));await wait(text('Duplicate path prefix.'));
+  await field(control('Path prefix'),'/api/');await click(button('Confirm'));await click(button('Quick configuration'));
+  const toggle=`[...document.querySelectorAll('.modal label')].find(x=>x.textContent.includes('Enable quick root')).querySelector('input')`;
+  await click(toggle);await click(button('Path configuration'));assert.equal(await ev("document.querySelector('.modal tbody').rows.length"),1);await wait(text('http://other.test:8081'));
+  await click(button('Quick configuration'));await click(toggle);assert.equal(await ev(`(${control('Upstream host')}).value`),'origin.example.test');
+  await click(button('Cancel'));assert.deepEqual(actual('getDraft'),saved);
+  await go('certificates');await click(button('Import or replace certificate'));await click(button('Import PEM'));await wait(text('Both the full chain and private key are required.'));await click(button('Close'));assert.deepEqual(actual('getDraft'),saved);
+  await go('settings');await wait(text('Editing draft revision'));
   if (env.TEST_TRAFFIC_INPUT) {
     // This private host file came from the pinned guest's short-lived test
     // process. Never serialize PEM into a JavaScript expression or shell argv.
     const f=JSON.parse(readFileSync(env.TEST_TRAFFIC_INPUT,'utf8'));
-    const last=selector=>`[...document.querySelectorAll(${JSON.stringify(selector)})].at(-1)`;
-    const edit=(name,value)=>field(last(`input[id$=".${name}"]`),String(value));
-    const flag=name=>click(last(`input[data-widget-id$=".${name}"]`));
-    const chooseLast=(selector,expected)=>select(last(selector),expected);
+    const edit=(name,value)=>field(control(name),String(value));
+    const flag=name=>click(control(name));
     const save=async()=>{await click(button('Save draft'));await wait(text('Draft saved.'));};
     await go('certificates');
-    await field(`document.querySelectorAll('#view textarea')[0]`,f.chain);
-    await field(`document.querySelectorAll('#view textarea')[1]`,f.key);
+    await click(button('Import or replace certificate'));
+    await field(`document.querySelectorAll('.modal textarea')[0]`,f.chain);
+    await field(`document.querySelectorAll('.modal textarea')[1]`,f.key);
     await click(button('Import PEM'));await wait(text('Operation confirmed: prd-'));
     const id=actual('listCerts').certificates[0].id;
     await go('sites');
     for(const [name,routes] of [['alpha',[['/',f.a],['/long',f.b]]],['beta',[['/',f.b]]]]) {
-      await click(button('Add site'));await edit('id',name);await flag('enabled');
-      await edit('domains',name+'.test');await edit('listenHost','127.0.0.1');await edit('listenPort',443);
-      await flag('tls');await chooseLast('[data-cert-picker]',id);
-      for(const [prefix,port] of routes) {
-        await click(`[...document.querySelectorAll('button')].filter(x=>x.textContent.trim()==='Add path route').at(-1)`);
-        await edit('prefix',prefix);await edit('backendHost','127.0.0.1');await edit('backendPort',port);await flag('webSocket');
-      }
+      await click(button('Add site'));await edit('Site name',name);await flag('Enabled');
+      await edit('Exact domains (space separated)',name+'.test');await select(control('Listen IP address'),'127.0.0.1');await edit('Listen port',443);
+      await click(summary('HTTPS and site parameters'));await flag('HTTPS listener');await select(control('Certificate'),id);
+      async function upstream(port){await edit('Upstream host','127.0.0.1');await edit('Upstream port',port);await click(summary('Host, WebSocket and path parameters'));await flag('WebSocket');}
+      await upstream(routes[0][1]);await click(button('Path configuration'));
+      for(const [prefix,port] of routes.slice(1)){await click(button('Add path route'));await edit('Path prefix',prefix);await upstream(port);await click(button('Confirm'));}
+      await click(button('Confirm'));
     }
     await save();const sites=actual('getDraft').config.sites;
     assert.deepEqual(sites.map(s=>[s.certificateId,s.paths.length]),[[id,2],[id,1]]);
     await go('streams');
     for(const proto of ['tcp','udp']) {
-      await click(button('Add Stream rule'));await edit('id',proto);await flag('enabled');
-      if(proto==='udp')await chooseLast('select[id$=".protocol"]',proto);
-      await edit('listenHost','127.0.0.1');await edit('listenPort',28188);
-      await edit('backendHost','127.0.0.1');await edit('backendPort',f[proto]);
+      await click(button('Add Stream rule'));await edit('Rule ID',proto);await flag('Enabled');
+      if(proto==='udp')await select(control('Protocol'),proto);
+      await select(control('Listen IP address'),'127.0.0.1');await edit('Listen port',28188);
+      await edit('Upstream host','127.0.0.1');await edit('Upstream port',f[proto]);await click(button('Confirm'));
     }
     await save();assert.deepEqual(actual('getDraft').config.streams.map(s=>s.protocol),['tcp','udp']);
     assert.equal(actual('status').activeGeneration,old.activeGeneration);
