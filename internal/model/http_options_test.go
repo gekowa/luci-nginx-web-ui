@@ -2,6 +2,9 @@ package model
 
 import (
 	"encoding/json"
+	"errors"
+	"luci-nginx-web-ui/internal/directive"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -31,7 +34,7 @@ func TestHTTPOptions(t *testing.T) {
 		t.Fatal("accepted unknown Host mode")
 	}
 	p.HostMode = ""
-	p.ExtraParams = []HTTPParam{{"proxy_read_timeout", "2m"}}
+	p.ExtraParams = []HTTPParam{{Name: "proxy_read_timeout", Value: "2m"}}
 	c.Sites[0].ExtraParams = p.ExtraParams
 	if Validate(c) != nil {
 		t.Fatal("cross-scope override rejected")
@@ -53,5 +56,77 @@ func TestLegacyDraftHTTPOptions(t *testing.T) {
 	b, _ := json.Marshal(p)
 	if strings.Contains(string(b), "hostMode") || strings.Contains(string(b), "extraParams") {
 		t.Fatal(string(b))
+	}
+}
+
+func TestDirectiveTreeBudget(t *testing.T) {
+	leaf := `{"name":"break","value":""}`
+	decode := func(site, path string) error {
+		var c Config
+		return json.Unmarshal([]byte(`{"sites":[{"extraParams":[`+site+`],"paths":[{"extraParams":[`+path+`]}]}]}`), &c)
+	}
+	chain := leaf
+	for i := 1; i < 8; i++ {
+		chain = `{"name":"location","children":[` + chain + `]}`
+	}
+	if err := decode(chain, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := decode(`{"children":[`+chain+`]}`, ""); err == nil {
+		t.Fatal("decoded nine-level tree")
+	}
+	rows := strings.Repeat(leaf+",", 1023) + leaf
+	if err := decode(rows, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := decode(rows, leaf); err == nil {
+		t.Fatal("decoder reset budget at a path")
+	}
+}
+
+func TestNestedDirectiveOwnership(t *testing.T) {
+	c := DefaultConfig()
+	c.HTTP.AccessLog = true
+	ep := Endpoint{Host: "127.0.0.1", Port: 8080}
+	c.Sites = []Site{{ID: "site", Domains: []string{"app.test"}, Listen: ep, Paths: []PathRule{{Prefix: "/", Scheme: "http", Backend: ep}, {Prefix: "/api/", Scheme: "http", Backend: ep}}}}
+	p := &c.Sites[0].Paths[0]
+	for _, tc := range []struct {
+		n    HTTPParam
+		path []int
+		code directive.Code
+	}{
+		{HTTPParam{Name: "location", Value: "/api/sub"}, []int{0}, directive.ManagedConflict},
+		{HTTPParam{Name: "location", Value: "/other", Children: []HTTPParam{{Name: "access_log", Value: "off"}}}, []int{0, 0}, directive.ManagedConflict},
+		{HTTPParam{Name: "location", Value: "/other", Children: []HTTPParam{{Name: "proxy_set_header", Value: "X-Forwarded-For confidential"}}}, []int{0, 0}, directive.ManagedConflict},
+		{HTTPParam{Name: "limit_except", Value: "GET", Children: []HTTPParam{{Name: "gzip", Value: "on"}}}, []int{0, 0}, directive.WrongContext},
+		{HTTPParam{Name: "gzip", Value: "on", Children: []HTTPParam{}}, []int{0}, directive.InvalidBlock},
+	} {
+		p.ExtraParams = []HTTPParam{tc.n}
+		var e *DirectiveError
+		if err := Validate(c); !errors.As(err, &e) || e.Code != tc.code || e.SiteIndex != 0 || e.PathIndex != 0 || !reflect.DeepEqual(e.RowPath, tc.path) || strings.Contains(err.Error(), "confidential") {
+			t.Errorf("%s: %v", tc.n.Name, err)
+		}
+	}
+	p.ExtraParams = []HTTPParam{{Name: "location", Value: "/other", Children: []HTTPParam{{Name: "limit_except", Value: "GET", Children: []HTTPParam{{Name: "allow", Value: "192.0.2.1"}, {Name: "deny", Value: "all"}}}}}}
+	if err := Validate(c); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDirectiveRepeatSemantics(t *testing.T) {
+	rows := []HTTPParam{{Name: "types", Children: []HTTPParam{{Name: "text/plain", Value: "txt"}}}, {Name: "types", Children: []HTTPParam{{Name: "image/png", Value: "png"}}}, {Name: "allow", Value: "192.0.2.1"}, {Name: "deny", Value: "all"}, {Name: "location", Value: "/one"}, {Name: "location", Value: "= /one"}}
+	parent := HTTPParam{Name: "location", Value: "/", Children: rows}
+	p, err := NormalizeHTTPParam(parent)
+	if err != nil || !reflect.DeepEqual(p, parent) {
+		t.Fatalf("lost repeatable rules: %v", err)
+	}
+	for _, vals := range [][]string{{"off", "/a /b"}, {"/a /b", "off"}} {
+		parent.Children = nil
+		for _, v := range vals {
+			parent.Children = append(parent.Children, HTTPParam{Name: "proxy_cookie_path", Value: v})
+		}
+		if _, err := NormalizeHTTPParam(parent); !errors.Is(err, directive.ManagedConflict) {
+			t.Errorf("mixed disabled and active rule: %v", err)
+		}
 	}
 }

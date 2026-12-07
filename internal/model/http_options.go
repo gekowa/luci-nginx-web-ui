@@ -1,84 +1,144 @@
 package model
 
 import (
-	"errors"
+	"luci-nginx-web-ui/internal/directive"
 	"slices"
-	"strconv"
 	"strings"
 )
 
 type HTTPParam struct {
-	Name  string `json:"name"`
-	Value string `json:"value"`
+	Name     string      `json:"name"`
+	Value    string      `json:"value"`
+	Children []HTTPParam `json:"children,omitempty"`
 }
 
-// NormalizeHTTPParam accepts only values that can be emitted as a single safe nginx token.
-func NormalizeHTTPParam(p HTTPParam) (HTTPParam, error) {
-	invalid := errors.New("unsupported or invalid HTTP parameter")
-	switch p.Name {
-	case "proxy_buffering":
-		if p.Value == "on" || p.Value == "off" {
-			return p, nil
-		}
-		return HTTPParam{}, invalid
-	case "proxy_read_timeout", "proxy_connect_timeout", "proxy_send_timeout", "client_max_body_size":
-	default:
-		return HTTPParam{}, invalid
-	}
-	if len(p.Value) < 2 || len(p.Value) > 12 {
-		return HTTPParam{}, invalid
-	}
-	digits := p.Value[:len(p.Value)-1]
-	if strings.Trim(digits, "0123456789") != "" {
-		return HTTPParam{}, invalid
-	}
-	n, e := strconv.ParseUint(digits, 10, 32)
-	if e != nil || n == 0 {
-		return HTTPParam{}, invalid
-	}
-	unit := p.Value[len(digits)]
-	if p.Name == "client_max_body_size" {
-		if unit != 'm' && unit != 'M' || n > 65536 {
-			return HTTPParam{}, invalid
-		}
-		p.Value = strconv.FormatUint(n, 10) + "m"
-	} else {
-		switch unit {
-		case 's':
-		case 'm':
-			n *= 60
-		case 'h':
-			n *= 3600
-		default:
-			return HTTPParam{}, invalid
-		}
-		if n > 86400 {
-			return HTTPParam{}, invalid
-		}
-		p.Value = strconv.FormatUint(n, 10) + "s"
-	}
-	return p, nil
+const (
+	maxDirectiveDepth = 8
+	maxDirectiveNodes = 1024
+)
+
+// DirectiveError is safe for RPC diagnostics. Indices are zero-based; -1 means
+// site defaults (or no owning site). Only coordinates and a fixed code escape.
+type DirectiveError struct {
+	SiteIndex, PathIndex int
+	RowPath              []int
+	Code                 directive.Code
 }
-func validateParams(params []HTTPParam) error {
-	if len(params) > 5 {
-		return errors.New("too many HTTP parameters")
+
+func (e *DirectiveError) Error() string { return e.Code.Error() }
+func (e *DirectiveError) Unwrap() error { return e.Code }
+
+type position struct {
+	site, path, depth int
+	rows              [maxDirectiveDepth + 1]int
+}
+
+func (p position) row(i int) position { p.rows[p.depth] = i; p.depth++; return p }
+func (p position) failure(c directive.Code) error {
+	return &DirectiveError{p.site, p.path, slices.Clone(p.rows[:p.depth]), c}
+}
+
+// NormalizeHTTPParam accepts one location statement, including a complete block.
+func NormalizeHTTPParam(p HTTPParam) (HTTPParam, error) {
+	budget := maxDirectiveNodes
+	rows := []HTTPParam{p}
+	if err := checkRows(rows, directive.Location, position{site: -1, path: -1}, &budget, treeScope{}); err != nil {
+		return HTTPParam{}, err
 	}
-	for i, p := range params {
-		if _, e := NormalizeHTTPParam(p); e != nil {
-			return e
-		}
-		for _, prev := range params[:i] {
-			if prev.Name == p.Name {
-				return errors.New("duplicate HTTP parameter")
+	return canonicalParams(rows)[0], nil
+}
+
+// An absolute nested location must remain within the same managed business
+// path. It may not capture any part of a sibling route or its exact match.
+// A site-wide absolute location cannot be a child of multiple business paths.
+type treeScope struct {
+	paths                      []PathRule
+	owner, parent              string
+	exact, defaults, accessLog bool
+}
+
+func (t treeScope) child(next string, exact bool) (treeScope, bool) {
+	if t.exact || t.defaults && len(t.paths) > 1 || next == t.parent || !strings.HasPrefix(next, t.parent) {
+		return t, false
+	}
+	for _, p := range t.paths {
+		if p.Prefix != t.owner && strings.HasPrefix(p.Prefix, t.owner) {
+			bare := strings.TrimSuffix(p.Prefix, "/")
+			if strings.HasPrefix(next, p.Prefix) || strings.HasPrefix(p.Prefix, next) || next == bare {
+				return t, false
 			}
+		}
+	}
+	t.parent, t.exact = next, exact
+	return t, true
+}
+func checkRows(rows []HTTPParam, scope directive.Context, pos position, budget *int, tree treeScope) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	keys := map[string]bool{}
+	for i, p := range rows {
+		at := pos.row(i)
+		if at.depth > maxDirectiveDepth || *budget <= 0 {
+			return at.failure(directive.InvalidBlock)
+		}
+		*budget--
+		s, err := directive.Check(scope, p.Name, p.Value)
+		if err != nil {
+			return at.failure(err.(directive.Code))
+		}
+		if tree.accessLog && s.Name == "access_log" {
+			return at.failure(directive.ManagedConflict)
+		}
+		if s.Merge == directive.Ordered {
+			if prior, found := keys[s.Name]; found && (prior || s.Exclusive) {
+				return at.failure(directive.ManagedConflict)
+			}
+			keys[s.Name] = s.Exclusive
+		} else {
+			if keys[s.Key] {
+				return at.failure(directive.ManagedConflict)
+			}
+			keys[s.Key] = true
+		}
+		if scope == directive.Types {
+			for _, a := range s.Args {
+				k := strings.ToLower(a.Text)
+				if keys[k] {
+					return at.failure(directive.ManagedConflict)
+				}
+				keys[k] = true
+			}
+		}
+		if s.Children == "" {
+			if p.Children != nil {
+				return at.failure(directive.InvalidBlock)
+			}
+			continue
+		}
+		child := tree
+		if s.Name == "location" {
+			var ok bool
+			child, ok = tree.child(s.Args[len(s.Args)-1].Text, len(s.Args) == 2 && s.Args[0].Text == "=")
+			if !ok {
+				return at.failure(directive.ManagedConflict)
+			}
+		}
+		if err = checkRows(p.Children, s.Children, at, budget, child); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 func canonicalParams(params []HTTPParam) []HTTPParam {
 	params = slices.Clone(params)
-	for i, p := range params {
-		params[i], _ = NormalizeHTTPParam(p)
+	for i := range params {
+		p := &params[i]
+		if directive.IsLegacy(p.Name) {
+			s, _ := directive.Check(directive.Location, p.Name, p.Value)
+			p.Value = s.Args[0].Text
+		}
+		p.Children = canonicalParams(p.Children)
 	}
 	return params
 }

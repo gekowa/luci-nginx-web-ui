@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"luci-nginx-web-ui/internal/cert"
+	"luci-nginx-web-ui/internal/directive"
 	"luci-nginx-web-ui/internal/model"
 )
 
@@ -169,6 +170,25 @@ func RenderCandidate(c model.Config, materials map[string]cert.Material, paths L
 func renderConfigs(c model.Config, materials map[string]cert.Material, paths Layout, generation string, check bool) ([]byte, []byte, error) {
 	if err := model.Validate(c); err != nil {
 		return nil, nil, err
+	}
+	// The single-token writer can only emit the original generation format.
+	legacy := func(rows []model.HTTPParam) bool {
+		for _, p := range rows {
+			if !directive.IsLegacy(p.Name) || p.Children != nil {
+				return false
+			}
+		}
+		return true
+	}
+	for _, s := range c.Sites {
+		if !legacy(s.ExtraParams) {
+			return nil, nil, errors.New("typed statement renderer required")
+		}
+		for _, p := range s.Paths {
+			if !legacy(p.ExtraParams) {
+				return nil, nil, errors.New("typed statement renderer required")
+			}
+		}
 	}
 	if err := paths.validate(); err != nil {
 		return nil, nil, err

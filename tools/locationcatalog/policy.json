@@ -1,0 +1,1309 @@
+[
+  {
+    "grammar": "@managed",
+    "sample": "",
+    "names": [
+      "api",
+      "db_pass",
+      "empty_gif",
+      "f4f",
+      "fastcgi_pass",
+      "flv",
+      "grpc_pass",
+      "hls",
+      "memcached_pass",
+      "mp4",
+      "proxy_pass",
+      "scgi_pass",
+      "status",
+      "stub_status",
+      "tunnel_pass",
+      "upstream_conf",
+      "uwsgi_pass"
+    ],
+    "reason": "The business route owns its upstream or content handler; a second handler cannot inherit that boundary."
+  },
+  {
+    "grammar": "@managed",
+    "sample": "",
+    "names": [
+      "proxy_http_version",
+      "proxy_ssl_name",
+      "proxy_ssl_server_name",
+      "proxy_ssl_trusted_certificate",
+      "proxy_ssl_verify",
+      "proxy_ssl_verify_depth",
+      "real_ip_header",
+      "real_ip_recursive",
+      "set_real_ip_from"
+    ],
+    "reason": "Managed HTTP version, real client identity, SNI and certificate verification are not editable here."
+  },
+  {
+    "grammar": "@resource",
+    "sample": "",
+    "names": [
+      "js_access",
+      "js_body_filter",
+      "js_content",
+      "js_header_filter",
+      "js_import",
+      "js_path",
+      "js_periodic",
+      "js_preload_object",
+      "js_set",
+      "perl",
+      "xml_entities",
+      "xslt_param",
+      "xslt_stylesheet"
+    ],
+    "reason": "No plugin-managed executable, stylesheet, external entity, or executable import is available for this position."
+  },
+  {
+    "grammar": "@resource",
+    "sample": "",
+    "names": [
+      "alias",
+      "auth_basic_user_file",
+      "auth_jwt_key_file",
+      "client_body_temp_path",
+      "db_ssl_certificate",
+      "db_ssl_certificate_key",
+      "db_ssl_crl",
+      "db_ssl_key_log",
+      "db_ssl_password_file",
+      "fastcgi_temp_path",
+      "grpc_ssl_certificate",
+      "grpc_ssl_certificate_key",
+      "grpc_ssl_crl",
+      "grpc_ssl_key_log",
+      "grpc_ssl_password_file",
+      "include",
+      "index",
+      "proxy_ssl_certificate",
+      "proxy_ssl_certificate_key",
+      "proxy_ssl_crl",
+      "proxy_ssl_key_log",
+      "proxy_ssl_password_file",
+      "proxy_temp_path",
+      "root",
+      "scgi_temp_path",
+      "try_files",
+      "uwsgi_ssl_certificate",
+      "uwsgi_ssl_certificate_key",
+      "uwsgi_ssl_crl",
+      "uwsgi_ssl_key_log",
+      "uwsgi_ssl_password_file",
+      "uwsgi_temp_path"
+    ],
+    "reason": "This file position has no authorized resource of the required kind (including credentials, private keys or includes)."
+  },
+  {
+    "grammar": "@resource",
+    "sample": "",
+    "names": [
+      "db_get",
+      "db_name",
+      "db_var"
+    ],
+    "reason": "Database connection, credential or query is not a managed HTTP backend."
+  },
+  {
+    "grammar": "@resource",
+    "sample": "",
+    "names": [
+      "fastcgi_allow_upstream",
+      "grpc_allow_upstream",
+      "health_check",
+      "js_fetch_proxy",
+      "memcached_allow_upstream",
+      "proxy_allow_upstream",
+      "resolver",
+      "scgi_allow_upstream",
+      "tunnel_allow_upstream",
+      "uwsgi_allow_upstream"
+    ],
+    "reason": "A second outbound target, resolver, transparent bind, or selection rule is not a managed backend."
+  },
+  {
+    "grammar": "@resource",
+    "sample": "",
+    "names": [
+      "error_log",
+      "error_log_tag"
+    ],
+    "reason": "The log target or fields cannot be mapped to the fixed redacted log channel."
+  },
+  {
+    "grammar": "@resource",
+    "sample": "",
+    "names": [
+      "db_ssl_conf_command",
+      "grpc_ssl_conf_command",
+      "proxy_ssl_conf_command",
+      "uwsgi_ssl_conf_command"
+    ],
+    "reason": "Arbitrary OpenSSL configuration commands and engine/file references are not permitted."
+  },
+  {
+    "grammar": "@resource",
+    "sample": "",
+    "names": [
+      "add_after_body",
+      "add_before_body",
+      "auth_jwt_key_request",
+      "internal_redirect"
+    ],
+    "reason": "Internal subrequests or rewrite destinations cannot be mapped to a manager-owned business route here."
+  },
+  {
+    "grammar": "@resource",
+    "sample": "",
+    "names": [
+      "db_cache",
+      "limit_conn",
+      "limit_req",
+      "status_zone"
+    ],
+    "reason": "No zone, authentication provider, or active cache of this kind is managed."
+  },
+  {
+    "grammar": "@resource",
+    "sample": "",
+    "names": [
+      "dav_access",
+      "fastcgi_store_access",
+      "proxy_store_access",
+      "scgi_store_access",
+      "uwsgi_store_access"
+    ],
+    "reason": "Unmanaged writes or permission changes would exceed the private temp-file boundary."
+  },
+  {
+    "grammar": "@resource",
+    "sample": "",
+    "names": [
+      "secure_link_md5",
+      "secure_link_secret"
+    ],
+    "reason": "Signing credentials are not draft fields."
+  },
+  {
+    "grammar": "@offResource",
+    "sample": "off",
+    "names": [
+      "access_log",
+      "auth_jwt",
+      "auth_oidc",
+      "auth_request",
+      "autoindex",
+      "client_body_in_file_only",
+      "dav_methods",
+      "db_bind",
+      "fastcgi_bind",
+      "fastcgi_cache",
+      "fastcgi_store",
+      "grpc_bind",
+      "gzip_static",
+      "http2_push",
+      "memcached_bind",
+      "mirror",
+      "proxy_bind",
+      "proxy_cache",
+      "proxy_store",
+      "random_index",
+      "scgi_bind",
+      "scgi_cache",
+      "scgi_store",
+      "session_log",
+      "ssi",
+      "tunnel_bind",
+      "uwsgi_bind",
+      "uwsgi_cache",
+      "uwsgi_store",
+      "xml_external_entities"
+    ]
+  },
+  {
+    "grammar": "@onResource",
+    "sample": "on",
+    "names": [
+      "disable_symlinks"
+    ]
+  },
+  {
+    "grammar": "@ca",
+    "sample": "@system-ca",
+    "names": [
+      "db_ssl_trusted_certificate",
+      "grpc_ssl_trusted_certificate",
+      "js_fetch_trusted_certificate",
+      "uwsgi_ssl_trusted_certificate"
+    ]
+  },
+  {
+    "grammar": "basename",
+    "sample": "index.php",
+    "names": [
+      "fastcgi_index"
+    ]
+  },
+  {
+    "grammar": "@legacyTime",
+    "sample": "5s",
+    "names": [
+      "proxy_connect_timeout",
+      "proxy_read_timeout",
+      "proxy_send_timeout"
+    ]
+  },
+  {
+    "grammar": "@legacySize",
+    "sample": "16m",
+    "names": [
+      "client_max_body_size"
+    ]
+  },
+  {
+    "grammar": "@legacyBool",
+    "sample": "on",
+    "names": [
+      "proxy_buffering"
+    ]
+  },
+  {
+    "grammar": "@requestHeader",
+    "sample": "X-Scheme https",
+    "names": [
+      "grpc_set_header",
+      "proxy_set_header"
+    ],
+    "merge": "keyed"
+  },
+  {
+    "grammar": "header text =always?",
+    "sample": "X-Example hello",
+    "names": [
+      "add_header",
+      "add_trailer"
+    ],
+    "merge": "ordered"
+  },
+  {
+    "grammar": "header",
+    "sample": "X-Example",
+    "names": [
+      "fastcgi_hide_header",
+      "fastcgi_pass_header",
+      "grpc_hide_header",
+      "grpc_pass_header",
+      "proxy_hide_header",
+      "proxy_pass_header",
+      "scgi_hide_header",
+      "scgi_pass_header",
+      "uwsgi_hide_header",
+      "uwsgi_pass_header"
+    ],
+    "merge": "ordered"
+  },
+  {
+    "grammar": "envkey text =if_not_empty?",
+    "sample": "APP_MODE test",
+    "names": [
+      "fastcgi_param",
+      "scgi_param",
+      "uwsgi_param"
+    ],
+    "merge": "ordered"
+  },
+  {
+    "grammar": "@if",
+    "sample": "($scheme = https)",
+    "names": [
+      "if"
+    ],
+    "merge": "ordered"
+  },
+  {
+    "grammar": "@location",
+    "sample": "/child/",
+    "names": [
+      "location"
+    ],
+    "merge": "keyed"
+  },
+  {
+    "grammar": "method+",
+    "sample": "GET HEAD",
+    "names": [
+      "limit_except"
+    ]
+  },
+  {
+    "grammar": "",
+    "sample": "",
+    "names": [
+      "types"
+    ],
+    "merge": "ordered"
+  },
+  {
+    "grammar": "",
+    "sample": "",
+    "names": [
+      "break"
+    ],
+    "merge": "ordered"
+  },
+  {
+    "grammar": "",
+    "sample": "",
+    "names": [
+      "internal"
+    ]
+  },
+  {
+    "grammar": "@set",
+    "sample": "$nw_user_mode ok",
+    "names": [
+      "set"
+    ],
+    "merge": "ordered"
+  },
+  {
+    "grammar": "@return",
+    "sample": "404",
+    "names": [
+      "return"
+    ],
+    "merge": "ordered"
+  },
+  {
+    "grammar": "@rewrite",
+    "sample": "^/old https://example.test/new permanent",
+    "names": [
+      "rewrite"
+    ],
+    "merge": "ordered"
+  },
+  {
+    "grammar": "address",
+    "sample": "192.0.2.0/24",
+    "names": [
+      "allow",
+      "deny"
+    ],
+    "merge": "ordered"
+  },
+  {
+    "grammar": "safeRegex+",
+    "sample": "^sample",
+    "names": [
+      "gzip_disable"
+    ],
+    "merge": "ordered"
+  },
+  {
+    "grammar": "time",
+    "sample": "5s",
+    "names": [
+      "auth_delay",
+      "client_body_timeout",
+      "db_connect_timeout",
+      "db_next_upstream_timeout",
+      "db_read_timeout",
+      "db_send_timeout",
+      "fastcgi_cache_lock_age",
+      "fastcgi_cache_lock_timeout",
+      "fastcgi_connect_timeout",
+      "fastcgi_next_upstream_timeout",
+      "fastcgi_read_timeout",
+      "fastcgi_send_timeout",
+      "grpc_connect_timeout",
+      "grpc_next_upstream_timeout",
+      "grpc_read_timeout",
+      "grpc_send_timeout",
+      "hls_fragment",
+      "js_fetch_keepalive_time",
+      "js_fetch_keepalive_timeout",
+      "js_fetch_timeout",
+      "keepalive_min_timeout",
+      "keepalive_time",
+      "lingering_time",
+      "lingering_timeout",
+      "memcached_connect_timeout",
+      "memcached_next_upstream_timeout",
+      "memcached_read_timeout",
+      "memcached_send_timeout",
+      "proxy_cache_lock_age",
+      "proxy_cache_lock_timeout",
+      "proxy_next_upstream_timeout",
+      "resolver_timeout",
+      "scgi_cache_lock_age",
+      "scgi_cache_lock_timeout",
+      "scgi_connect_timeout",
+      "scgi_next_upstream_timeout",
+      "scgi_read_timeout",
+      "scgi_send_timeout",
+      "send_timeout",
+      "tunnel_connect_timeout",
+      "tunnel_next_upstream_timeout",
+      "tunnel_read_timeout",
+      "tunnel_send_timeout",
+      "uwsgi_cache_lock_age",
+      "uwsgi_cache_lock_timeout",
+      "uwsgi_connect_timeout",
+      "uwsgi_next_upstream_timeout",
+      "uwsgi_read_timeout",
+      "uwsgi_send_timeout"
+    ]
+  },
+  {
+    "grammar": "seconds",
+    "sample": "5s",
+    "names": [
+      "auth_jwt_leeway",
+      "mp4_limit_rate_after",
+      "open_file_cache_valid"
+    ]
+  },
+  {
+    "grammar": "size",
+    "sample": "8k",
+    "names": [
+      "client_body_buffer_size",
+      "db_buffer_size",
+      "directio_alignment",
+      "f4f_buffer_size",
+      "fastcgi_buffer_size",
+      "fastcgi_busy_buffers_size",
+      "fastcgi_cache_max_range_offset",
+      "fastcgi_limit_rate",
+      "fastcgi_max_temp_file_size",
+      "fastcgi_send_lowat",
+      "fastcgi_socket_rcvbuf",
+      "fastcgi_socket_sndbuf",
+      "fastcgi_temp_file_write_size",
+      "grpc_buffer_size",
+      "grpc_socket_rcvbuf",
+      "grpc_socket_sndbuf",
+      "gzip_min_length",
+      "hls_mp4_buffer_size",
+      "hls_mp4_max_buffer_size",
+      "http2_chunk_size",
+      "image_filter_buffer",
+      "js_fetch_buffer_size",
+      "js_fetch_max_response_buffer_size",
+      "limit_rate",
+      "limit_rate_after",
+      "memcached_buffer_size",
+      "mp4_buffer_size",
+      "mp4_max_buffer_size",
+      "postpone_output",
+      "proxy_buffer_size",
+      "proxy_busy_buffers_size",
+      "proxy_cache_max_range_offset",
+      "proxy_limit_rate",
+      "proxy_max_temp_file_size",
+      "proxy_send_lowat",
+      "proxy_socket_rcvbuf",
+      "proxy_socket_sndbuf",
+      "proxy_temp_file_write_size",
+      "read_ahead",
+      "scgi_buffer_size",
+      "scgi_busy_buffers_size",
+      "scgi_cache_max_range_offset",
+      "scgi_limit_rate",
+      "scgi_max_temp_file_size",
+      "scgi_socket_rcvbuf",
+      "scgi_socket_sndbuf",
+      "scgi_temp_file_write_size",
+      "send_lowat",
+      "sendfile_max_chunk",
+      "slice",
+      "ssi_min_file_chunk",
+      "ssi_value_length",
+      "subrequest_output_buffer_size",
+      "tunnel_buffer_size",
+      "tunnel_send_lowat",
+      "tunnel_socket_rcvbuf",
+      "tunnel_socket_sndbuf",
+      "uwsgi_buffer_size",
+      "uwsgi_busy_buffers_size",
+      "uwsgi_cache_max_range_offset",
+      "uwsgi_limit_rate",
+      "uwsgi_max_temp_file_size",
+      "uwsgi_socket_rcvbuf",
+      "uwsgi_socket_sndbuf",
+      "uwsgi_temp_file_write_size"
+    ]
+  },
+  {
+    "grammar": "count",
+    "sample": "512",
+    "names": [
+      "proxy_headers_hash_bucket_size",
+      "proxy_headers_hash_max_size",
+      "referer_hash_bucket_size",
+      "referer_hash_max_size",
+      "types_hash_bucket_size",
+      "types_hash_max_size"
+    ]
+  },
+  {
+    "grammar": "count size",
+    "sample": "4 8k",
+    "names": [
+      "fastcgi_buffers",
+      "gunzip_buffers",
+      "gzip_buffers",
+      "hls_buffers",
+      "output_buffers",
+      "proxy_buffers",
+      "scgi_buffers",
+      "uwsgi_buffers"
+    ]
+  },
+  {
+    "grammar": "uint",
+    "sample": "8",
+    "names": [
+      "db_next_upstream_tries",
+      "db_ssl_verify_depth",
+      "fastcgi_cache_min_uses",
+      "fastcgi_next_upstream_tries",
+      "grpc_next_upstream_tries",
+      "grpc_ssl_verify_depth",
+      "js_context_reuse",
+      "js_fetch_keepalive",
+      "js_fetch_keepalive_requests",
+      "js_fetch_verify_depth",
+      "keepalive_requests",
+      "max_ranges",
+      "memcached_next_upstream_tries",
+      "min_delete_depth",
+      "open_file_cache_min_uses",
+      "proxy_cache_min_uses",
+      "proxy_next_upstream_tries",
+      "scgi_cache_min_uses",
+      "scgi_next_upstream_tries",
+      "tunnel_next_upstream_tries",
+      "userid_service",
+      "uwsgi_cache_min_uses",
+      "uwsgi_next_upstream_tries",
+      "uwsgi_ssl_verify_depth"
+    ]
+  },
+  {
+    "grammar": "byte",
+    "sample": "1",
+    "names": [
+      "uwsgi_modifier1",
+      "uwsgi_modifier2"
+    ]
+  },
+  {
+    "grammar": "uint",
+    "sample": "1",
+    "names": [
+      "memcached_gzip_flag"
+    ]
+  },
+  {
+    "grammar": "mime+",
+    "sample": "text/plain",
+    "names": [
+      "addition_types",
+      "charset_types",
+      "gzip_types",
+      "ssi_types",
+      "sub_filter_types",
+      "xslt_types"
+    ],
+    "merge": "ordered"
+  },
+  {
+    "grammar": "mime",
+    "sample": "text/plain",
+    "names": [
+      "default_type"
+    ]
+  },
+  {
+    "grammar": "=on|off|merge",
+    "sample": "merge",
+    "names": [
+      "add_header_inherit",
+      "add_trailer_inherit"
+    ]
+  },
+  {
+    "grammar": "=on|off|threads",
+    "sample": "off",
+    "names": [
+      "aio"
+    ]
+  },
+  {
+    "grammar": "string+",
+    "sample": "example",
+    "names": [
+      "ancient_browser"
+    ],
+    "merge": "ordered"
+  },
+  {
+    "grammar": "string",
+    "sample": "example",
+    "names": [
+      "ancient_browser_value",
+      "fastcgi_catch_stderr",
+      "modern_browser_value",
+      "userid_p3p"
+    ]
+  },
+  {
+    "grammar": "text",
+    "sample": "example",
+    "names": [
+      "auth_basic",
+      "otel_span_name",
+      "proxy_set_body",
+      "secure_link"
+    ]
+  },
+  {
+    "grammar": "seconds =refresh_on_miss?",
+    "sample": "5s",
+    "names": [
+      "auth_jwt_key_cache"
+    ]
+  },
+  {
+    "grammar": "@require",
+    "sample": "$scheme",
+    "names": [
+      "auth_jwt_require",
+      "auth_require"
+    ],
+    "merge": "ordered"
+  },
+  {
+    "grammar": "=signed|encrypted|nested",
+    "sample": "signed",
+    "names": [
+      "auth_jwt_type"
+    ]
+  },
+  {
+    "grammar": "=html|xml|json|jsonp",
+    "sample": "html",
+    "names": [
+      "autoindex_format"
+    ]
+  },
+  {
+    "grammar": "identifier",
+    "sample": "utf-8",
+    "names": [
+      "charset",
+      "source_charset"
+    ]
+  },
+  {
+    "grammar": "=off / size",
+    "sample": "off",
+    "names": [
+      "directio"
+    ]
+  },
+  {
+    "grammar": "text+",
+    "sample": "$scheme",
+    "names": [
+      "early_hints",
+      "fastcgi_cache_bypass",
+      "fastcgi_cache_purge",
+      "fastcgi_no_cache",
+      "proxy_cache_bypass",
+      "proxy_cache_purge",
+      "proxy_no_cache",
+      "scgi_cache_bypass",
+      "scgi_cache_purge",
+      "scgi_no_cache",
+      "uwsgi_cache_bypass",
+      "uwsgi_cache_purge",
+      "uwsgi_no_cache"
+    ],
+    "merge": "ordered"
+  },
+  {
+    "grammar": "=max|epoch|off / daily / expiry / =modified expiry",
+    "sample": "off",
+    "names": [
+      "expires"
+    ]
+  },
+  {
+    "grammar": "text",
+    "sample": "$scheme",
+    "names": [
+      "fastcgi_cache_key",
+      "proxy_cache_key",
+      "scgi_cache_key",
+      "uwsgi_cache_key"
+    ]
+  },
+  {
+    "grammar": "=GET|HEAD|POST+",
+    "sample": "GET HEAD",
+    "names": [
+      "fastcgi_cache_methods",
+      "proxy_cache_methods",
+      "scgi_cache_methods",
+      "uwsgi_cache_methods"
+    ]
+  },
+  {
+    "grammar": "=off / =error|timeout|invalid_header|updating|http_500|http_503|http_403|http_404|http_429+",
+    "sample": "error timeout",
+    "names": [
+      "fastcgi_cache_use_stale",
+      "proxy_cache_use_stale",
+      "scgi_cache_use_stale",
+      "uwsgi_cache_use_stale"
+    ]
+  },
+  {
+    "grammar": "@cacheValid",
+    "sample": "200 1m",
+    "names": [
+      "fastcgi_cache_valid",
+      "proxy_cache_valid",
+      "scgi_cache_valid",
+      "uwsgi_cache_valid"
+    ],
+    "merge": "ordered"
+  },
+  {
+    "grammar": "=X-Accel-Redirect|X-Accel-Expires|X-Accel-Limit-Rate|X-Accel-Buffering|X-Accel-Charset|Expires|Cache-Control|Set-Cookie|Vary+",
+    "sample": "X-Accel-Redirect",
+    "names": [
+      "fastcgi_ignore_headers",
+      "grpc_ignore_headers",
+      "proxy_ignore_headers",
+      "scgi_ignore_headers",
+      "uwsgi_ignore_headers"
+    ]
+  },
+  {
+    "grammar": "=off / =error|timeout|invalid_response|not_found+",
+    "sample": "error timeout",
+    "names": [
+      "db_next_upstream",
+      "memcached_next_upstream"
+    ]
+  },
+  {
+    "grammar": "=off / =error|timeout+",
+    "sample": "error timeout",
+    "names": [
+      "tunnel_next_upstream"
+    ]
+  },
+  {
+    "grammar": "=off / =error|timeout|invalid_header|http_500|http_503|http_403|http_404|http_429|non_idempotent+",
+    "sample": "error timeout",
+    "names": [
+      "fastcgi_next_upstream",
+      "scgi_next_upstream",
+      "uwsgi_next_upstream"
+    ]
+  },
+  {
+    "grammar": "=off / =error|timeout|invalid_header|http_500|http_502|http_503|http_504|http_403|http_404|http_429|non_idempotent+",
+    "sample": "error timeout",
+    "names": [
+      "grpc_next_upstream",
+      "proxy_next_upstream"
+    ]
+  },
+  {
+    "grammar": "@cacheOptions",
+    "sample": "max=16",
+    "names": [
+      "db_ssl_certificate_cache",
+      "grpc_ssl_certificate_cache",
+      "open_file_cache",
+      "open_log_file_cache",
+      "proxy_ssl_certificate_cache",
+      "uwsgi_ssl_certificate_cache"
+    ]
+  },
+  {
+    "grammar": "ciphers",
+    "sample": "HIGH",
+    "names": [
+      "db_ssl_ciphers",
+      "grpc_ssl_ciphers",
+      "js_fetch_ciphers",
+      "proxy_ssl_ciphers",
+      "uwsgi_ssl_ciphers"
+    ]
+  },
+  {
+    "grammar": "=TLSv1.2|TLSv1.3+",
+    "sample": "TLSv1.2",
+    "names": [
+      "db_ssl_protocols",
+      "grpc_ssl_protocols",
+      "js_fetch_protocols",
+      "proxy_ssl_protocols",
+      "uwsgi_ssl_protocols"
+    ]
+  },
+  {
+    "grammar": "hostname",
+    "sample": "example.test",
+    "names": [
+      "db_ssl_name",
+      "grpc_ssl_name",
+      "uwsgi_ssl_name"
+    ]
+  },
+  {
+    "grammar": "level",
+    "sample": "4",
+    "names": [
+      "gzip_comp_level"
+    ]
+  },
+  {
+    "grammar": "=1.0|1.1",
+    "sample": "1.1",
+    "names": [
+      "gzip_http_version"
+    ]
+  },
+  {
+    "grammar": "=off|any / =expired|no-cache|no-store|private|no_last_modified|no_etag|auth+",
+    "sample": "expired",
+    "names": [
+      "gzip_proxied"
+    ]
+  },
+  {
+    "grammar": "=off|exact|before",
+    "sample": "exact",
+    "names": [
+      "if_modified_since"
+    ]
+  },
+  {
+    "grammar": "=off|test|size / =rotate =90|180|270 / =crop|resize dimension dimension",
+    "sample": "resize 64 64",
+    "names": [
+      "image_filter"
+    ]
+  },
+  {
+    "grammar": "quality",
+    "sample": "85",
+    "names": [
+      "image_filter_jpeg_quality",
+      "image_filter_webp_quality"
+    ]
+  },
+  {
+    "grammar": "=on|off",
+    "sample": "on",
+    "names": [
+      "image_filter_transparency"
+    ]
+  },
+  {
+    "grammar": "=njs|qjs",
+    "sample": "njs",
+    "names": [
+      "js_engine"
+    ]
+  },
+  {
+    "grammar": "=none / =msie6|safari+",
+    "sample": "none",
+    "names": [
+      "keepalive_disable"
+    ]
+  },
+  {
+    "grammar": "time seconds?",
+    "sample": "30s 15s",
+    "names": [
+      "keepalive_timeout"
+    ]
+  },
+  {
+    "grammar": "=info|notice|warn|error",
+    "sample": "warn",
+    "names": [
+      "limit_conn_log_level",
+      "limit_req_log_level"
+    ]
+  },
+  {
+    "grammar": "responseError",
+    "sample": "429",
+    "names": [
+      "limit_conn_status",
+      "limit_req_status"
+    ]
+  },
+  {
+    "grammar": "=off|on|always",
+    "sample": "on",
+    "names": [
+      "lingering_close"
+    ]
+  },
+  {
+    "grammar": "=unlisted / =msie|gecko|opera|safari|konqueror version",
+    "sample": "gecko 1.0",
+    "names": [
+      "modern_browser"
+    ],
+    "merge": "ordered"
+  },
+  {
+    "grammar": "=on|off / count",
+    "sample": "off",
+    "names": [
+      "mp4_limit_rate"
+    ]
+  },
+  {
+    "grammar": "identifier text",
+    "sample": "deployment test",
+    "names": [
+      "otel_span_attr"
+    ],
+    "merge": "ordered"
+  },
+  {
+    "grammar": "=on|off / variable",
+    "sample": "on",
+    "names": [
+      "otel_trace"
+    ]
+  },
+  {
+    "grammar": "=extract|inject|propagate|ignore",
+    "sample": "ignore",
+    "names": [
+      "otel_trace_context"
+    ]
+  },
+  {
+    "grammar": "=off / hostname hostname",
+    "sample": "example.test app.test",
+    "names": [
+      "proxy_cookie_domain"
+    ],
+    "merge": "ordered"
+  },
+  {
+    "grammar": "=off / uri uri",
+    "sample": "/before /after",
+    "names": [
+      "proxy_cookie_path"
+    ],
+    "merge": "ordered"
+  },
+  {
+    "grammar": "=off / identifier cookieFlag+",
+    "sample": "session secure",
+    "names": [
+      "proxy_cookie_flags"
+    ],
+    "merge": "ordered"
+  },
+  {
+    "grammar": "method",
+    "sample": "GET",
+    "names": [
+      "proxy_method"
+    ]
+  },
+  {
+    "grammar": "=default|off / externalURL externalURL",
+    "sample": "off",
+    "names": [
+      "proxy_redirect"
+    ],
+    "merge": "ordered"
+  },
+  {
+    "grammar": "=all|any",
+    "sample": "all",
+    "names": [
+      "satisfy"
+    ]
+  },
+  {
+    "grammar": "=on|off|build",
+    "sample": "off",
+    "names": [
+      "server_tokens"
+    ]
+  },
+  {
+    "grammar": "=json / =jsonp identifier?",
+    "sample": "json",
+    "names": [
+      "status_format"
+    ]
+  },
+  {
+    "grammar": "text text",
+    "sample": "one two",
+    "names": [
+      "sub_filter"
+    ],
+    "merge": "ordered"
+  },
+  {
+    "grammar": "=on|v1|log|off",
+    "sample": "on",
+    "names": [
+      "userid"
+    ]
+  },
+  {
+    "grammar": "hostname",
+    "sample": "example.test",
+    "names": [
+      "userid_domain"
+    ]
+  },
+  {
+    "grammar": "=max|off / seconds",
+    "sample": "off",
+    "names": [
+      "userid_expires"
+    ]
+  },
+  {
+    "grammar": "mark",
+    "sample": "A",
+    "names": [
+      "userid_mark"
+    ]
+  },
+  {
+    "grammar": "identifier",
+    "sample": "session",
+    "names": [
+      "userid_name"
+    ]
+  },
+  {
+    "grammar": "uri",
+    "sample": "/app",
+    "names": [
+      "userid_path"
+    ]
+  },
+  {
+    "grammar": "referer+",
+    "sample": "server_names example.test",
+    "names": [
+      "valid_referers"
+    ],
+    "merge": "ordered"
+  },
+  {
+    "grammar": "identifier text",
+    "sample": "style plain",
+    "names": [
+      "xslt_string_param"
+    ],
+    "merge": "ordered"
+  },
+  {
+    "grammar": "@errorPage",
+    "sample": "404 https://example.test/missing",
+    "names": [
+      "error_page"
+    ],
+    "merge": "ordered"
+  },
+  {
+    "grammar": "@set",
+    "sample": "$nw_user_auth ok",
+    "names": [
+      "auth_request_set"
+    ],
+    "merge": "ordered"
+  },
+  {
+    "grammar": "@jsVar",
+    "sample": "$nw_user_mode",
+    "names": [
+      "js_var"
+    ],
+    "merge": "keyed"
+  },
+  {
+    "grammar": "splitRegex",
+    "sample": "^/app/(one)(two)",
+    "names": [
+      "fastcgi_split_path_info"
+    ]
+  },
+  {
+    "grammar": "=off / =secure|httponly|samesite=strict|samesite=lax|samesite=none+",
+    "sample": "secure",
+    "names": [
+      "userid_flags"
+    ]
+  },
+  {
+    "grammar": "uint",
+    "sample": "120",
+    "names": [
+      "image_filter_sharpen"
+    ]
+  },
+  {
+    "grammar": "@resource",
+    "sample": "",
+    "names": [
+      "db_auth"
+    ],
+    "reason": "Database credentials are not draft fields."
+  },
+  {
+    "grammar": "@offResource",
+    "sample": "off",
+    "names": [
+      "create_full_put_path",
+      "http2_push_preload",
+      "rewrite_log"
+    ]
+  },
+  {
+    "grammar": "=on|off",
+    "sample": "off",
+    "names": [
+      "absolute_redirect",
+      "aio_write",
+      "autoindex_exact_size",
+      "autoindex_localtime",
+      "chunked_transfer_encoding",
+      "client_body_in_single_buffer",
+      "db_socket_keepalive",
+      "db_ssl",
+      "db_ssl_server_name",
+      "db_ssl_session_reuse",
+      "db_ssl_verify",
+      "etag",
+      "fastcgi_bind_dynamic",
+      "fastcgi_buffering",
+      "fastcgi_cache_background_update",
+      "fastcgi_cache_lock",
+      "fastcgi_cache_revalidate",
+      "fastcgi_force_ranges",
+      "fastcgi_ignore_client_abort",
+      "fastcgi_intercept_errors",
+      "fastcgi_keep_conn",
+      "fastcgi_pass_request_body",
+      "fastcgi_pass_request_headers",
+      "fastcgi_request_buffering",
+      "fastcgi_request_dynamic",
+      "fastcgi_socket_keepalive",
+      "grpc_bind_dynamic",
+      "grpc_intercept_errors",
+      "grpc_request_dynamic",
+      "grpc_socket_keepalive",
+      "grpc_ssl_server_name",
+      "grpc_ssl_session_reuse",
+      "grpc_ssl_verify",
+      "gunzip",
+      "gzip",
+      "gzip_vary",
+      "hls_forward_args",
+      "image_filter_interlace",
+      "js_fetch_verify",
+      "limit_conn_dry_run",
+      "limit_req_dry_run",
+      "log_not_found",
+      "log_subrequest",
+      "memcached_bind_dynamic",
+      "memcached_socket_keepalive",
+      "mirror_request_body",
+      "mp4_start_key_frame",
+      "msie_padding",
+      "msie_refresh",
+      "open_file_cache_errors",
+      "override_charset",
+      "port_in_redirect",
+      "proxy_bind_dynamic",
+      "proxy_cache_background_update",
+      "proxy_cache_convert_head",
+      "proxy_cache_lock",
+      "proxy_cache_revalidate",
+      "proxy_force_ranges",
+      "proxy_ignore_client_abort",
+      "proxy_intercept_errors",
+      "proxy_pass_request_body",
+      "proxy_pass_request_headers",
+      "proxy_pass_trailers",
+      "proxy_request_buffering",
+      "proxy_request_dynamic",
+      "proxy_socket_keepalive",
+      "proxy_ssl_session_reuse",
+      "recursive_error_pages",
+      "reset_timedout_connection",
+      "scgi_bind_dynamic",
+      "scgi_buffering",
+      "scgi_cache_background_update",
+      "scgi_cache_lock",
+      "scgi_cache_revalidate",
+      "scgi_force_ranges",
+      "scgi_ignore_client_abort",
+      "scgi_intercept_errors",
+      "scgi_pass_request_body",
+      "scgi_pass_request_headers",
+      "scgi_request_buffering",
+      "scgi_request_dynamic",
+      "scgi_socket_keepalive",
+      "sendfile",
+      "server_name_in_redirect",
+      "ssi_last_modified",
+      "ssi_silent_errors",
+      "sub_filter_last_modified",
+      "sub_filter_once",
+      "tcp_nodelay",
+      "tcp_nopush",
+      "tunnel_bind_dynamic",
+      "tunnel_socket_keepalive",
+      "uninitialized_variable_warn",
+      "uwsgi_bind_dynamic",
+      "uwsgi_buffering",
+      "uwsgi_cache_background_update",
+      "uwsgi_cache_lock",
+      "uwsgi_cache_revalidate",
+      "uwsgi_force_ranges",
+      "uwsgi_ignore_client_abort",
+      "uwsgi_intercept_errors",
+      "uwsgi_pass_request_body",
+      "uwsgi_pass_request_headers",
+      "uwsgi_request_buffering",
+      "uwsgi_request_dynamic",
+      "uwsgi_socket_keepalive",
+      "uwsgi_ssl_server_name",
+      "uwsgi_ssl_session_reuse",
+      "uwsgi_ssl_verify",
+      "xslt_last_modified"
+    ]
+  }
+]

@@ -294,6 +294,9 @@ func run(docs, src string, check bool) error {
 	if err != nil {
 		return err
 	}
+	if err = emitPolicy(s, check); err != nil {
+		return err
+	}
 	if err = emit(goPath, g, check); err != nil {
 		return err
 	}

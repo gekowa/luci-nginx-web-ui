@@ -10,6 +10,20 @@ import (
 	"luci-nginx-web-ui/internal/model"
 )
 
+func TestTypedStatementsCannotEnterLegacyWriter(t *testing.T) {
+	c := model.DefaultConfig()
+	s := model.Site{ID: "one", Domains: []string{"app.test"}, Listen: model.Endpoint{Host: "127.0.0.1", Port: 8080}, Enabled: true}
+	s.ExtraParams = []model.HTTPParam{{Name: "proxy_set_header", Value: `X-Scheme "literal; text"`}}
+	c.Sites = []model.Site{s}
+	if err := model.Validate(c); err != nil {
+		t.Fatal(err)
+	}
+	live, check, err := RenderCandidate(c, nil, NewLayout("/var/run/nginx-webui"), "g1")
+	if err == nil || len(live) != 0 || len(check) != 0 {
+		t.Fatal("untyped writer used for new form")
+	}
+}
+
 func TestRenderRejectsUnsafeInputs(t *testing.T) {
 	layout := NewLayout("/var/run/nginx-webui")
 	c := model.DefaultConfig()

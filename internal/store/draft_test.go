@@ -1,11 +1,14 @@
 package store
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"luci-nginx-web-ui/internal/directive"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 
@@ -183,5 +186,43 @@ func TestExactSnapshotKeys(t *testing.T) {
 		if _, err := d.Load(); err == nil {
 			t.Errorf("accepted competing revision key %q", key)
 		}
+	}
+}
+
+func TestDirectiveRoundTrip(t *testing.T) {
+	d := NewDrafts(filepath.Join(t.TempDir(), "private"))
+	c := model.DefaultConfig()
+	const rows = `[{"name":"proxy_set_header","value":"X-Scheme https"},{"name":"proxy_set_header","value":"X-Quoted 'two words'"},{"name":"proxy_set_header","value":"X-Empty \"\""},{"name":"proxy_set_header","value":"X-Var $scheme"},{"name":"if","value":"($scheme = https)","children":[{"name":"break","value":""}]},{"name":"types","value":""}]`
+	c.Sites = []model.Site{{ID: "one", Domains: []string{"app.test"}, Listen: model.Endpoint{Host: "127.0.0.1", Port: 8080}}}
+	if err := json.Unmarshal([]byte(rows), &c.Sites[0].ExtraParams); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Save(0, c); err != nil {
+		t.Fatal(err)
+	}
+	got, err := d.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := got.Config.Sites[0].ExtraParams
+	if !reflect.DeepEqual(saved, c.Sites[0].ExtraParams) {
+		t.Fatal("draft changed statement boundaries")
+	}
+	for i, want := range []string{"https", "two words", "", "$scheme"} {
+		s, err := directive.Check(directive.Location, saved[i].Name, saved[i].Value)
+		if err != nil || len(s.Args) != 2 || s.Args[1].Text != want {
+			t.Fatalf("header %d: %+v %v", i, s, err)
+		}
+	}
+	clone := got.Config.Canonical()
+	clone.Sites[0].ExtraParams[4].Children[0].Name = "return"
+	if saved[4].Children[0].Name != "break" {
+		t.Fatal("canonical copy shares children")
+	}
+	c.Sites[0].ExtraParams = append(c.Sites[0].ExtraParams, model.HTTPParam{Name: "proxy_set_header", Value: "x-scheme private-sample"})
+	_, err = d.Save(1, c)
+	var row *model.DirectiveError
+	if !errors.As(err, &row) || row.Code != directive.ManagedConflict || row.SiteIndex != 0 || row.PathIndex != -1 || !reflect.DeepEqual(row.RowPath, []int{6}) || strings.Contains(err.Error(), "private-sample") {
+		t.Fatalf("missing redacted coordinate: %v", err)
 	}
 }

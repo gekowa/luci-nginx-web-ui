@@ -10,6 +10,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"luci-nginx-web-ui/internal/directive"
 )
 
 var (
@@ -78,11 +80,14 @@ func Validate(c Config) error {
 		return nil
 	}
 	var bindings listeners = make(listeners)
-	for _, s := range c.Sites {
+	for i, s := range c.Sites {
 		if err := claimID(s.ID); err != nil {
 			return err
 		}
-		if err := validateSite(s, bindings); err != nil {
+		if err := validateSite(s, bindings, i, h.AccessLog); err != nil {
+			if _, ok := err.(*DirectiveError); ok {
+				return err
+			}
 			return fmt.Errorf("site %s: %w", s.ID, err)
 		}
 	}
@@ -97,8 +102,15 @@ func Validate(c Config) error {
 	return nil
 }
 
-func validateSite(s Site, bindings listeners) error {
-	if err := validateParams(s.ExtraParams); err != nil {
+func validateSite(s Site, bindings listeners, siteIndex int, accessLog bool) error {
+	budget := maxDirectiveNodes
+	pos := position{site: siteIndex, path: -1}
+	tree := treeScope{paths: s.Paths, defaults: true, accessLog: accessLog}
+	if len(s.Paths) == 1 {
+		tree.owner = s.Paths[0].Prefix
+		tree.parent = tree.owner
+	}
+	if err := checkRows(s.ExtraParams, directive.Location, pos, &budget, tree); err != nil {
 		return err
 	}
 	if err := endpoint(s.Listen, true); err != nil {
@@ -119,13 +131,16 @@ func validateSite(s Site, bindings listeners) error {
 		names[name] = true
 	}
 	paths := map[string]bool{}
-	for _, p := range s.Paths {
+	for i, p := range s.Paths {
 		switch p.HostMode {
 		case "", "$host", "$http_host", "$host:$proxy_port", "$host:$server_port":
 		default:
 			return errors.New("unsupported upstream Host mode")
 		}
-		if err := validateParams(p.ExtraParams); err != nil {
+		pos.path = i
+		tree.defaults = false
+		tree.owner, tree.parent = p.Prefix, p.Prefix
+		if err := checkRows(p.ExtraParams, directive.Location, pos, &budget, tree); err != nil {
 			return err
 		}
 		if !prefix.MatchString(p.Prefix) || strings.Contains(p.Prefix, "//") || slices.Contains(strings.Split(p.Prefix, "/"), ".") || slices.Contains(strings.Split(p.Prefix, "/"), "..") || paths[p.Prefix] {

@@ -8,6 +8,8 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+
+	"luci-nginx-web-ui/internal/directive"
 )
 
 type Config struct {
@@ -87,10 +89,11 @@ func (c *Config) UnmarshalJSON(data []byte) error {
 // DecodeObject reads one fixed-schema JSON object into a pointer to a fresh
 // tagged struct. Unlike encoding/json, key matching is exact and unique.
 func DecodeObject(d *json.Decoder, dst any) error {
-	return decodeValue(d, reflect.ValueOf(dst).Elem())
+	budget := maxDirectiveNodes
+	return decodeValue(d, reflect.ValueOf(dst).Elem(), position{site: -1, path: -1}, &budget)
 }
 
-func decodeValue(d *json.Decoder, v reflect.Value) error {
+func decodeValue(d *json.Decoder, v reflect.Value, pos position, budget *int) error {
 	switch v.Kind() {
 	case reflect.Struct, reflect.Pointer, reflect.Slice:
 	default:
@@ -123,9 +126,31 @@ func decodeValue(d *json.Decoder, v reflect.Value) error {
 		}
 		v.Set(reflect.MakeSlice(v.Type(), 0, 0))
 		for d.More() {
+			child := pos
+			remaining := budget
+			switch v.Type().Elem() {
+			case reflect.TypeOf(Site{}):
+				child.site = v.Len()
+				child.path = -1
+				n := maxDirectiveNodes
+				remaining = &n
+			case reflect.TypeOf(PathRule{}):
+				child.path = v.Len()
+			case reflect.TypeOf(HTTPParam{}):
+				child = pos.row(v.Len())
+				if child.depth > maxDirectiveDepth || *remaining <= 0 {
+					return child.failure(directive.InvalidBlock)
+				}
+				*remaining--
+			}
 			v.Grow(1)
 			v.SetLen(v.Len() + 1)
-			if err := decodeValue(d, v.Index(v.Len()-1)); err != nil {
+			if err := decodeValue(d, v.Index(v.Len()-1), child, remaining); err != nil {
+				if child.depth != 0 {
+					if _, ok := err.(*DirectiveError); !ok {
+						return child.failure(directive.InvalidArguments)
+					}
+				}
 				return err
 			}
 		}
@@ -147,11 +172,25 @@ func decodeValue(d *json.Decoder, v reflect.Value) error {
 				}
 			}
 			if i == len(seen) || seen[i] {
+				if pos.depth != 0 {
+					return pos.failure(directive.InvalidArguments)
+				}
 				return fmt.Errorf("unknown or duplicate %s field %q", v.Type(), key)
 			}
 			seen[i] = true
-			if err := decodeValue(d, v.Field(i)); err != nil {
+			if err := decodeValue(d, v.Field(i), pos, budget); err != nil {
+				if pos.depth != 0 {
+					if _, ok := err.(*DirectiveError); !ok {
+						if key == "children" {
+							return pos.failure(directive.InvalidBlock)
+						}
+						return pos.failure(directive.InvalidArguments)
+					}
+				}
 				return err
+			}
+			if pos.depth != 0 && key == "children" && v.Field(i).IsNil() {
+				return pos.failure(directive.InvalidBlock)
 			}
 		}
 	}
