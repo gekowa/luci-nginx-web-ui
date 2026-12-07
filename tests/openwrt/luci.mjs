@@ -138,12 +138,32 @@ async function withBrowser(role, run) {
       return nodes.find(n=>!n.ignored && n.name?.value===name && n.role?.value===role);
     };
     const observeDiscovery=()=>send('Fetch.enable',{patterns:[{urlPattern:'*ubus*',requestStage:'Request'}]});
-    async function interceptCatalogue(){
+    async function interceptCatalogue(timeoutMs=8000){
       await observeDiscovery();
-      const paused=new Promise(resolve=>{pauseCatalogue=resolve;});
-      return async (fail=false)=>{
-        const requestId=await paused;
-        return fail ? send('Fetch.failRequest',{requestId,errorReason:'Failed'}) : send('Fetch.continueRequest',{requestId});
+      assert.ok(!pauseCatalogue,'catalogue interceptor already waiting');
+      const outcome=Promise.withResolvers();
+      let held, fail;
+      function capture(requestId){held=requestId;if(fail!==undefined)finish(null);}
+      function browserClosed(){held=null;finish(Error('Chromium closed before catalogue interception completed'));}
+      function finish(error){
+        clearTimeout(timer);
+        child.off('close',browserClosed);
+        if(pauseCatalogue===capture)pauseCatalogue=null;
+        if(!held){outcome.resolve(error);return;}
+        const requestId=held;held=null;
+        // An abandoned hold must let the browser continue. Store the outcome
+        // even if the test has not called its release function yet.
+        const reply=!error && fail ? send('Fetch.failRequest',{requestId,errorReason:'Failed'}) : send('Fetch.continueRequest',{requestId});
+        reply.then(()=>outcome.resolve(error),outcome.resolve);
+      }
+      const timer=setTimeout(()=>finish(Error(held ? 'Timed out releasing catalogue request' : 'Timed out waiting for catalogue request')),timeoutMs);
+      child.once('close',browserClosed);
+      pauseCatalogue=capture;
+      return async (rejectRequest=false)=>{
+        fail ??= rejectRequest;
+        if(held)finish(null);
+        const error=await outcome.promise;
+        if(error)throw error;
       };
     }
     async function inspectRefresh(expr,release,unchanged){
@@ -241,6 +261,11 @@ async function certificateSelection() {
     }
     const before = actual('getDraft');
     await withBrowser('OPERATOR',async({go,ev,wait,click,field,select,confirmClick,checkCleared,interceptCatalogue,inspectRefresh})=>{
+      // Settings never requests listCerts. A missing trigger must fail and
+      // disarm itself; the subsequent real catalogue read must pass through.
+      const noRequest=await interceptCatalogue(20);
+      await assert.rejects(Promise.race([noRequest(), sleep(1000).then(()=>{throw Error('Interception did not settle');})]),
+        /Timed out waiting for catalogue request/);
       await go('certificates');await wait(`!!document.querySelector('#view table')`);
       // A pending policy has no real leaf. Exercise its display/eligibility
       // contract without sending a DNS request or creating an ACME order.
