@@ -19,6 +19,9 @@ function listeners(data, current) {
 		options.push([current, current + ' · ' + (data.listenersKnown ? _('Currently unassigned') : _('Saved address'))]);
 	return options;
 }
+function upstreams(data) {
+	return data.upstreams.map(a => [a.ip, a.name ? a.name + ' · ' + a.ip : a.ip]);
+}
 function warning(data, write) {
 	return write && (!data.listenersKnown || !data.upstreamsKnown)
 		? E('p', { class: 'alert-message warning' }, [
@@ -26,4 +29,4 @@ function warning(data, write) {
 		  ])
 		: E('span');
 }
-return baseclass.extend({ load, listeners, warning });
+return baseclass.extend({ load, listeners, upstreams, warning });

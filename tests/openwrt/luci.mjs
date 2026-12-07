@@ -32,9 +32,21 @@ async function withBrowser(role, run) {
   const send=(method, params={}, sid=sessionId)=>new Promise((resolve,reject)=>{
     const id=++seq; pending.set(id,{resolve,reject}); child.stdio[3].write(JSON.stringify({id, method,params,sessionId:sid})+'\0');
   });
+  let rejectDiscovery=false, discoveryRequests=0;
+  function inspectRPC({requestId,request}) {
+    let calls=[];
+    if(request.postData){try{calls=[].concat(JSON.parse(request.postData));}catch{/* Not a JSON RPC. */}}
+    const discovery=calls.some(c=>c?.method==='call' && c.params?.[1]==='nginx-webui' && c.params[2]==='addressChoices');
+    if(discovery)discoveryRequests++;
+    return discovery && rejectDiscovery ? send('Fetch.failRequest',{requestId,errorReason:'Failed'}) : send('Fetch.continueRequest',{requestId});
+  }
   child.stdio[4].setEncoding('utf8'); child.stdio[4].on('data',s=>{
     const msgs=(buffered+s).split('\0'); buffered=msgs.pop();
-    for(const part of msgs){const m=JSON.parse(part),p=pending.get(m.id);if(!p)continue; pending.delete(m.id); m.error?p.reject(Error(m.error.message)):p.resolve(m.result);}
+    for(const part of msgs){
+      const m=JSON.parse(part);
+      if(m.method==='Fetch.requestPaused'){void inspectRPC(m.params);continue;}
+      const p=pending.get(m.id);if(!p)continue; pending.delete(m.id); m.error?p.reject(Error(m.error.message)):p.resolve(m.result);
+    }
   });
   child.once('close',()=>{for(const p of pending.values())p.reject(Error('Chromium closed'));});
   try {
@@ -45,9 +57,15 @@ async function withBrowser(role, run) {
     const ev=async expression=>{const v=await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(v.exceptionDetails)throw Error('Page evaluation failed');return v.result.value;};
     const wait=async expr=>{const end=Date.now()+45000; do{try{if(await ev(expr))return;}catch{}await sleep(140);}while(Date.now()<end);throw Error('Timed out waiting for '+expr);};
     const go=async path=>{await send('Page.navigate',{url:base+path});await wait(`location.pathname.endsWith('/${path}') && document.readyState==='complete'`);};
-    const click=async expr=>{await wait(`!!(${expr})`);const pt=await ev(`(()=>{const x=${expr};x.scrollIntoView({block:'center'});const r=x.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);for(const type of ['mousePressed','mouseReleased'])await send('Input.dispatchMouseEvent',{type,...pt,button:'left',clickCount:1});};
+    const click=async expr=>{await wait(`!!(${expr})`);const pt=await ev(`(()=>{const target=${expr},x=target.type==='checkbox'?(target.labels[0]||target):target;x.scrollIntoView({block:'center'});const r=x.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);for(const type of ['mousePressed','mouseReleased'])await send('Input.dispatchMouseEvent',{type,...pt,button:'left',clickCount:1});};
     const key=async (k,params={})=>{for(const type of ['keyDown','keyUp'])await send('Input.dispatchKeyEvent',{type,key:k,...params});};
-    const field=async(expr,value)=>{await wait(`(${expr})?.offsetWidth > 0`);await ev(`(()=>{const x=${expr};x.focus();x.select()})()`);await send('Input.insertText',{text:value});await key('Tab',{windowsVirtualKeyCode:9});};
+    const field=async(expr,value)=>{
+      await wait(`(${expr})?.offsetWidth > 0`);
+      const combo=await ev(`(${expr}).matches('.cbi-dropdown')`);
+      if(combo){await click(expr);expr=`(${expr}).querySelector('.create-item-input')`;await click(expr);}
+      await ev(`(()=>{const x=${expr};x.focus();x.select()})()`);await send('Input.insertText',{text:value});
+      if(combo)await key('Enter',{windowsVirtualKeyCode:13});else await key('Tab',{windowsVirtualKeyCode:9});
+    };
     await go('settings'); const visible=name=>`[...document.querySelectorAll('[name=${name}]')].find(x=>x.offsetWidth)`, user=visible('luci_username'), pass=visible('luci_password');
     await field(user,env['TEST_'+role]); const password=readFileSync(env['TEST_'+role+'_PASSWORD_FILE'],'utf8').trim();await field(pass,password);
     assert.equal(await ev(`${user}.value`),env['TEST_'+role]);assert.ok(await ev(`${pass}.value.length === ${password.length}`));
@@ -76,7 +94,9 @@ async function withBrowser(role, run) {
       driver('dialog', 'accept');
       await pressed;
     }
-    await click(button('Log in'));await wait(text('Editing draft revision'));await run({go,ev,field,click,wait,language,select,confirmClick});
+    const observeDiscovery=()=>send('Fetch.enable',{patterns:[{urlPattern:'*ubus*',requestStage:'Request'}]});
+    const blockDiscovery=async blocked=>{rejectDiscovery=blocked;await (blocked?observeDiscovery():send('Fetch.disable'));};
+    await click(button('Log in'));await wait(text('Editing draft revision'));await run({go,ev,field,click,wait,language,select,confirmClick,blockDiscovery,observeDiscovery,discoveryCount:()=>discoveryRequests});
   } finally {try {if(driver)driver('close');} finally {child.kill('SIGTERM');await closed;rmSync(dir,{recursive:true,force:true});}}
 }
 
@@ -120,7 +140,8 @@ if (env.TEST_REPAIR_INPUT) {
 
 // A reader can load each view, but cannot trigger a privileged method even
 // by issuing the JSON-RPC request directly through the authenticated gateway.
-await withBrowser('READER',async({go,ev,wait,language})=>{
+await withBrowser('READER',async({go,ev,wait,language,observeDiscovery,discoveryCount})=>{
+  await observeDiscovery();
   await language('zh-CN');
   for(const [page,label] of [['settings','基本设置'],['sites','反向代理站点'],['streams','TCP / UDP 转发'],['certificates','证书管理'],['logs','证书续期']]) {
     await go(page);await wait(text(label));await wait(`document.documentElement.lang==='zh-cn' || document.documentElement.lang==='zh-CN'`);
@@ -132,6 +153,7 @@ await withBrowser('READER',async({go,ev,wait,language})=>{
     for(const action of ['保存草稿','应用已保存的修订版','添加站点','添加 Stream 规则','保存凭据','导入 PEM'])assert.equal(await ev(`!!(${button(action)})`),false);
     console.log('Chinese reader view:',page,label);
   }
+  assert.equal(discoveryCount(),0,'reader views must not enumerate local addresses');
   const call=(name,args)=>ev(`fetch('/ubus/',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'call',params:[L.env.sessionid,'nginx-webui',${JSON.stringify(name)},${JSON.stringify(args)}]})}).then(r=>r.json()).then(m=>m.error?.code ?? m.result?.[0])`);
   assert.equal(await call('listCerts',{}),0);
   assert.equal(await call('getLogs',{source:'access',limit:1}),0);assert.ok([-32002,6].includes(await call('addressChoices',{})));
@@ -142,7 +164,7 @@ if(env.TEST_CERT_OPERATOR)await withBrowser('CERT_OPERATOR',async({go,ev,wait})=
   await go('sites');await wait(text('Editing draft revision'));assert.equal(await ev(`!!(${button('Add site')})`),false);
   const denied=await ev(`fetch('/ubus/',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'call',params:[L.env.sessionid,'nginx-webui','addressChoices',{}]})}).then(r=>r.json()).then(m=>m.error?.code??m.result?.[0])`);assert.ok([-32002,6].includes(denied));await go('certificates');await wait(text('Import or replace certificate'));console.log('Certificate-only operator cannot enumerate network candidates.');
 });
-await withBrowser('OPERATOR',async({go,ev,field,click,wait,select})=>{
+await withBrowser('OPERATOR',async({go,ev,field,click,wait,select,blockDiscovery})=>{
   const before=actual('getDraft'),old=actual('status');assert.ok(before.ok&&old.ok);
   const connections=before.config.basic.workerConnections===512?513:512;
   await field(input('workerConnections'),String(connections));
@@ -153,11 +175,14 @@ await withBrowser('OPERATOR',async({go,ev,field,click,wait,select})=>{
   // Both cancel levels and both views of / operate on a single unsaved transaction.
   await go('sites');await click(button('Add site'));await field(control('Upstream host'),'origin.example.test');await field(control('Upstream port'),'8080');
   await click(button('Path configuration'));await wait(text('http://origin.example.test:8080'));await click(button('Edit'));
+  assert.equal(await ev(`(${control('Upstream host')}).value`),'origin.example.test');
   await field(control('Upstream host'),'unused.example.test');await click(button('Cancel'));await wait(text('http://origin.example.test:8080'));
   assert.equal(await ev('document.activeElement.textContent'),'Edit');
+  await click(button('Edit'));await click(button('Confirm'));await click(button('Edit'));
+  assert.equal(await ev(`(${control('Upstream host')}).value`),'origin.example.test');await click(button('Cancel'));
   await click(button('Add path route'));await field(control('Path prefix'),'/');await field(control('Upstream host'),'other.test');await field(control('Upstream port'),'8081');await click(button('Confirm'));await wait(text('Duplicate path prefix.'));
   await field(control('Path prefix'),'/api/');await click(button('Confirm'));await click(button('Quick configuration'));
-  const toggle=`[...document.querySelectorAll('.modal label')].find(x=>x.textContent.includes('Enable quick root')).querySelector('input')`;
+  const toggle=control('Enable quick root path configuration');
   await click(toggle);await click(button('Path configuration'));assert.equal(await ev("document.querySelector('.modal tbody').rows.length"),1);await wait(text('http://other.test:8081'));
   await click(button('Quick configuration'));await click(toggle);assert.equal(await ev(`(${control('Upstream host')}).value`),'origin.example.test');
   await click(button('Cancel'));assert.deepEqual(actual('getDraft'),saved);
@@ -170,17 +195,29 @@ await withBrowser('OPERATOR',async({go,ev,field,click,wait,select})=>{
     const edit=(name,value)=>field(control(name),String(value));
     const flag=name=>click(control(name));
     const save=async()=>{await click(button('Save draft'));await wait(text('Draft saved.'));};
+    const chosenIP='127.27.0.2', initialIP='127.0.0.1';
+    const alias=action=>execFileSync(env.TEST_TRANSPORT,[`[ "$(cat /proc/sys/kernel/random/boot_id)" = '${env.TEST_BOOT_ID}' ] && ip addr ${action} ${chosenIP}/32 dev lo`],{stdio:'ignore'});
+    async function listener(label,ip){
+      const expr=control(label), choices=await ev(`Array.from((${expr}).options,o=>[o.value,o.textContent])`);
+      assert.equal(await ev(`(${expr}).value`),'');
+      assert.deepEqual(choices.filter(([v])=>v===initialIP || v===chosenIP),[[initialIP,'lo · '+initialIP],[chosenIP,'lo · '+chosenIP]]);
+      assert.ok(['0.0.0.0','::'].every(ip=>choices.some(([v])=>v===ip)));
+      await select(expr,ip);
+    }
     await go('certificates');
     await click(button('Import or replace certificate'));
     await field(`document.querySelectorAll('.modal textarea')[0]`,f.chain);
     await field(`document.querySelectorAll('.modal textarea')[1]`,f.key);
     await click(button('Import PEM'));await wait(text('Operation confirmed: prd-'));
     const id=actual('listCerts').certificates[0].id;
+    alias('add');
+    try {
     await go('sites');
     for(const [name,routes] of [['alpha',[['/',f.a],['/long',f.b]]],['beta',[['/',f.b]]]]) {
       await click(button('Add site'));await edit('Site name',name);await flag('Enabled');
-      await edit('Exact domains (space separated)',name+'.test');await select(control('Listen IP address'),'127.0.0.1');await edit('Listen port',443);
+      await edit('Exact domains (space separated)',name+'.test');await listener('Listen IP address',name==='alpha'?chosenIP:initialIP);await edit('Listen port',443);
       await click(summary('HTTPS and site parameters'));await flag('HTTPS listener');await select(control('Certificate'),id);
+      if(name==='alpha'){await flag('Redirect HTTP to HTTPS');await listener('Redirect listen IP',chosenIP);await edit('Redirect listen port',28080);}
       async function upstream(port){await edit('Upstream host','127.0.0.1');await edit('Upstream port',port);await click(summary('Host, WebSocket and path parameters'));await flag('WebSocket');}
       await upstream(routes[0][1]);await click(button('Path configuration'));
       for(const [prefix,port] of routes.slice(1)){await click(button('Add path route'));await edit('Path prefix',prefix);await upstream(port);await click(button('Confirm'));}
@@ -188,14 +225,37 @@ await withBrowser('OPERATOR',async({go,ev,field,click,wait,select})=>{
     }
     await save();const sites=actual('getDraft').config.sites;
     assert.deepEqual(sites.map(s=>[s.certificateId,s.paths.length]),[[id,2],[id,1]]);
+    assert.equal(sites[0].listen.host,chosenIP);assert.equal(sites[0].redirect.host,chosenIP);
     await go('streams');
     for(const proto of ['tcp','udp']) {
       await click(button('Add Stream rule'));await edit('Rule ID',proto);await flag('Enabled');
       if(proto==='udp')await select(control('Protocol'),proto);
-      await select(control('Listen IP address'),'127.0.0.1');await edit('Listen port',28188);
-      await edit('Upstream host','127.0.0.1');await edit('Upstream port',f[proto]);await click(button('Confirm'));
+      await listener('Listen IP address',proto==='tcp'?chosenIP:initialIP);
+      await edit('Upstream host','127.0.0.1');await edit('Upstream port',f[proto]);
+      if(proto==='tcp')for(const invalid of [0,65536]){
+        await edit('Listen port',invalid);await click(button('Confirm'));
+        await wait(`(${control('Listen port')})?.classList.contains('cbi-input-invalid')`);
+      }
+      await edit('Listen port',28188);await click(button('Confirm'));
     }
     await save();assert.deepEqual(actual('getDraft').config.streams.map(s=>s.protocol),['tcp','udp']);
+    assert.equal(actual('getDraft').config.streams[0].listen.host,chosenIP);
+    } finally { alias('del'); }
+    // Lost address: distinguish a successful enumeration from an unavailable one.
+    for(const failed of [true,false]){
+      await blockDiscovery(failed);await go('sites');await click(button('Edit'));
+      const picker=control('Listen IP address');assert.equal(await ev(`(${picker}).value`),chosenIP);
+      const description=await ev(`(${picker}).selectedOptions[0].textContent`);
+      assert.equal(description,chosenIP+' · '+(failed?'Saved address':'Currently unassigned'));
+      if(failed){assert.ok(!description.includes('Currently unassigned'));await click(button('Cancel'));}
+    }
+    // Restore the traffic fixture's expected endpoints before its one real apply.
+    await select(control('Listen IP address'),initialIP);await click(summary('HTTPS and site parameters'));
+    await flag('Redirect HTTP to HTTPS');await click(button('Confirm'));await save();
+    await go('streams');await click(button('Edit'));await select(control('Listen IP address'),initialIP);
+    await click(button('Confirm'));await save();
+    assert.ok(actual('getDraft').config.sites.every(s=>s.listen.host===initialIP&&!s.redirect));
+    assert.ok(actual('getDraft').config.streams.every(s=>s.listen.host===initialIP));
     assert.equal(actual('status').activeGeneration,old.activeGeneration);
   }
   await click(button('Apply saved revision'));await wait(text('Saved revision applied.'));const active=actual('status');assert.ok(active.running&&active.masterPID>0&&active.activeGeneration!==old.activeGeneration);

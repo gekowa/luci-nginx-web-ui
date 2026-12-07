@@ -13,7 +13,7 @@ function edit(s, write, data) {
 	f.field('protocol', _('Protocol'), { choices: ['tcp', 'udp'] });
 	l.field('host', _('Listen IP address'), { choices: addresses.listeners(data, s.listen.host) });
 	l.field('port', _('Listen port'), { type: 'number', min: 1, max: 65535 });
-	b.field('host', _('Upstream host'), { hints: data.upstreams });
+	b.field('host', _('Upstream host'), { suggestions: addresses.upstreams(data), datatype: 'host', help: _('Choose an address or enter a host name and press Enter.') });
 	b.field('port', _('Upstream port'), { type: 'number', min: 1, max: 65535 });
 	f.field('timeoutSeconds', _('Session timeout (s)'), { type: 'number', min: 1, max: 86400 });
 	return table.dialog(

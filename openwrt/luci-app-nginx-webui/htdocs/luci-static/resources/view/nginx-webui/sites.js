@@ -18,11 +18,13 @@ function pathFields(p, write, data, withPrefix) {
 		advanced = table.form(p, write);
 	if (withPrefix) f.field('prefix', _('Path prefix'), { pattern: '/[A-Za-z0-9_.~\\/\\-]*' });
 	f.field('scheme', _('Upstream protocol'), { choices: ['http', 'https'], change: () => advanced.sync() });
-	b.field('host', _('Upstream host'), { hints: data.upstreams });
+	b.field('host', _('Upstream host'), { suggestions: addresses.upstreams(data), datatype: 'host', help: _('Choose an address or enter a host name and press Enter.') });
 	b.field('port', _('Upstream port'), { type: 'number', min: 1, max: 65535 });
-	const verify = advanced.field('verifyName', _('TLS verification name'), {
+	advanced.field('verifyName', _('TLS verification name'), {
 		when: () => p.scheme === 'https',
 		optional: true,
+		validate: v => v || !(p.backend.host.includes(':') || /^\d+(?:\.\d+){3}$/.test(p.backend.host))
+			? true : _('Required for an HTTPS backend reached by IP. Use the DNS name on its trusted certificate.'),
 		help: _('Required for an HTTPS backend reached by IP. Use the DNS name on its trusted certificate.'),
 	});
 	if (p.hostMode === '$host') delete p.hostMode;
@@ -37,12 +39,6 @@ function pathFields(p, write, data, withPrefix) {
 		validate: () => {
 			f.valid();
 			b.valid();
-			const ip = p.backend.host.includes(':') || /^\d+(?:\.\d+){3}$/.test(p.backend.host);
-			verify.setCustomValidity(
-				p.scheme === 'https' && ip && !verify.value
-					? _('Required for an HTTPS backend reached by IP. Use the DNS name on its trusted certificate.')
-					: ''
-			);
 			advanced.valid();
 			params.read();
 		},
@@ -75,7 +71,7 @@ function openSite(s, { creating, writable: write }, data, catalog, others) {
 	tls.field('tls', _('HTTPS listener'), {
 		type: 'checkbox',
 		change: () => {
-			d.sync();
+			jump.sync();
 			red.sync();
 		},
 	});
@@ -89,7 +85,6 @@ function openSite(s, { creating, writable: write }, data, catalog, others) {
 		when: () => s.tls,
 		change: () => red.sync(),
 	});
-	tls.node.addEventListener('change', () => jump.sync());
 	red.field('host', _('Redirect listen IP'), {
 		choices: addresses.listeners(data, redirect.host),
 		when: () => s.tls && aux.redirect,
@@ -105,8 +100,8 @@ function openSite(s, { creating, writable: write }, data, catalog, others) {
 		rootFields = null;
 	const root = () => s.paths.find((p) => p.prefix === '/'),
 		rootBox = E('div'),
-		on = E('input', { type: 'checkbox' });
-	on.disabled = !write;
+		toggle = table.form(aux, write),
+		on = toggle.field('root', _('Enable quick root path configuration'), { type: 'checkbox', change: toggleRoot });
 	const pathTable = table.collection(s.paths, {
 		writable: write,
 		add: _('Add path route'),
@@ -136,20 +131,20 @@ function openSite(s, { creating, writable: write }, data, catalog, others) {
 	});
 	function syncRoot() {
 		const p = root();
-		on.checked = !!p;
+		on.setValue(!!p);
 		rootFields = p ? pathFields(p, write, data, false) : null;
 		rootBox.replaceChildren(rootFields ? rootFields.node : E('p', {}, [_('Unmatched requests return 404.')]));
 		if (p) parked = null;
 	}
-	on.onchange = () => {
-		if (on.checked) s.paths.unshift(parked || blank('/'));
+	function toggleRoot() {
+		if (on.getValue()) s.paths.unshift(parked || blank('/'));
 		else {
 			parked = root();
 			s.paths.splice(s.paths.indexOf(parked), 1);
 		}
 		syncRoot();
 		pathTable.refresh();
-	};
+	}
 	syncRoot();
 	const quick = E('div', {}, [
 		f.node,
@@ -157,7 +152,7 @@ function openSite(s, { creating, writable: write }, data, catalog, others) {
 		l.node,
 		more(_('HTTPS and site parameters'), [tls.node, jump.node, red.node, params.node]),
 		E('h4', {}, [_('Root path') + ' /']),
-		E('label', {}, [on, ' ', _('Enable quick root path configuration')]),
+		toggle.node,
 		rootBox,
 	]);
 	const ptab = pathTable.node;

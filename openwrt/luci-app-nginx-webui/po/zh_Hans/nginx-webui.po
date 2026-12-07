@@ -647,3 +647,6 @@ msgstr "站点名称 / Stream 规则 ID"
 
 msgid "No active site uses this material."
 msgstr "没有活动站点使用这份材料。"
+
+msgid "Choose an address or enter a host name and press Enter."
+msgstr "请选择地址，或输入主机名后按回车键确认。"

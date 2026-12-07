@@ -1,6 +1,7 @@
 'use strict';
 'require baseclass';
 'require nginx-webui.editor as editor';
+'require nginx-webui.table as table';
 const names = [
 	'proxy_read_timeout',
 	'proxy_connect_timeout',
@@ -8,7 +9,6 @@ const names = [
 	'client_max_body_size',
 	'proxy_buffering',
 ];
-let seq = 0;
 function valid(name, value) {
 	if (!names.includes(name)) return false;
 	if (name === 'proxy_buffering') return /^(on|off)$/.test(value);
@@ -20,16 +20,8 @@ function valid(name, value) {
 }
 function editParams(rows, writable) {
 	const node = E('div'),
-		list = E('div'),
-		id = 'nw-param-' + ++seq;
-	node.append(
-		E(
-			'datalist',
-			{ id },
-			names.map((n) => E('option', { value: n }))
-		),
-		list
-	);
+		list = E('div');
+	node.append(list);
 	const invalid = (p, i) => !valid(p.name, p.value) || rows.some((q, j) => i !== j && q.name === p.name);
 	function checkRows() {
 		for (let i = 0; i < rows.length; i++)
@@ -40,26 +32,12 @@ function editParams(rows, writable) {
 	function render() {
 		list.replaceChildren(
 			...rows.map((p, i) => {
-				const k = E('input', { list: id, 'aria-label': _('Parameter name'), placeholder: _('Parameter name') }),
-					v = E('input', { 'aria-label': _('Value'), placeholder: _('Value') });
-				k.value = p.name;
-				v.value = p.value;
-				k.disabled = v.disabled = !writable;
+				const f = table.form(p, writable);
+				f.field('name', _('Parameter name'), { choices: ['', ...names], change: checkRows });
+				f.field('value', _('Value'), { change: checkRows });
 				const error = E('small', { role: 'alert' });
-				function input() {
-					p.name = k.value;
-					p.value = v.value;
-					v.placeholder =
-						p.name === 'client_max_body_size' ? '100m' : p.name === 'proxy_buffering' ? 'on / off' : '120s';
-					if (k.isConnected) checkRows();
-				}
-				k.oninput = v.oninput = input;
-				input();
 				return E('div', { class: 'cbi-value-field' }, [
-					k,
-					' ',
-					v,
-					' ',
+					f.node,
 					...(writable
 						? [
 								editor.button(_('Remove'), () => {
@@ -89,7 +67,7 @@ function editParams(rows, writable) {
 			if (i >= 0) {
 				const details = node.closest('details');
 				if (details) details.open = true;
-				list.children[i].querySelector('input').focus();
+				list.children[i].querySelector('select').focus();
 				throw Error(_('Unsupported, duplicate or invalid parameter.'));
 			}
 			return rows;

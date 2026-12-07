@@ -170,13 +170,11 @@ async function draftPage(title, build, controls) {
 	return authorizedPage(root, 'manage-proxy', write, life);
 }
 
-function choices(select, rows, selected) {
-	const ids = rows.filter(r => r.material).map(r => r.id);
-	const nodes = [E('option', { value: '' }, [_('-- Please choose --')])];
-	for (const id of ids) nodes.push(E('option', { value: id }, [id]));
-	if (selected && !ids.includes(selected)) nodes.push(E('option', { value: selected }, [selected + ' · ' + _('Not in current list')]));
-	select.replaceChildren(...nodes);
-	select.value = selected || '';
+function choices(field, rows, selected) {
+	const entries = [['', _('-- Please choose --')]];
+	for (const r of rows) if (r.material) entries.push([r.id, r.id]);
+	if (selected && !entries.some(([id]) => id === selected)) entries.push([selected, selected + ' · ' + _('Not in current list')]);
+	field.setChoices(entries);
 }
 
 return baseclass.extend({ button: button, notice: notice, lifetime: lifetime, record: record,

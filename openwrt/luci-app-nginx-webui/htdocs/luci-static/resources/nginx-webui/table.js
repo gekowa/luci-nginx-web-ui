@@ -143,65 +143,77 @@ function form(obj, writable) {
 	const node = E('div'),
 		inputs = [];
 	function field(key, label, options = {}) {
-		const id = 'nw-' + ++seq + '.' + key,
-			choice = options.choices,
-			flag = options.type === 'checkbox';
-		const attrs = { id, class: choice ? 'cbi-input-select' : flag ? '' : 'cbi-input-text' };
-		const input = choice
-			? E(
-					'select',
-					attrs,
-					choice.map((x) => {
-						const [v, text] = Array.isArray(x) ? x : [x, x];
-						return E('option', { value: v }, [text]);
-					})
-			  )
-			: E('input', Object.assign(attrs, { type: options.type || 'text' }));
-		if (flag) input.checked = !!obj[key];
-		else input.value = obj[key] ?? '';
-		const box = E('div', { class: 'cbi-value' }, [
-			E('label', { for: id, class: 'cbi-value-title' }, [label]),
-			E('div', { class: 'cbi-value-field' }, [input]),
-		]);
+		const id = 'nw-' + ++seq + '.' + key, flag = options.type === 'checkbox', combo = !!options.suggestions;
+		const title = E('label', { id: id + '-label', class: 'cbi-value-title' }, [label]);
+		const mount = E('div'), box = E('div', { class: 'cbi-value' }, [title, E('div', { class: 'cbi-value-field' }, [mount])]);
 		if (options.help) box.lastChild.append(E('div', { class: 'cbi-value-description' }, [options.help]));
-		if (options.hints) {
-			const list = E(
-				'datalist',
-				{ id: id + '-hints' },
-				options.hints.map((x) => E('option', { value: x.ip, label: x.name || x.ip }))
-			);
-			input.setAttribute('list', list.id);
-			box.append(list);
+		const pattern = options.pattern && new RegExp('^(?:' + options.pattern + ')$');
+		let entries = options.suggestions || options.choices, widget, target, disabled = !writable, manual = false;
+		const getValue = () => flag ? widget.isChecked() : widget.getValue() ?? '';
+		function render(value) {
+			const opts = { id, disabled, optional: !!options.optional,
+				datatype: flag ? null : options.datatype || (options.type === 'number' ? 'and(uinteger,range(' + options.min + ',' + options.max + '))' : 'string'),
+				validate: flag ? null : v => {
+					if ((!v && !options.optional) || (pattern && !pattern.test(v))) return _('Check the highlighted field.');
+					return options.validate ? options.validate(v) : true;
+				},
+			};
+			if (entries) {
+				const pairs = entries.map(x => Array.isArray(x) ? x : [x, x]);
+				if (!combo && value && !pairs.some(([key]) => key === value)) pairs.push([value, value]);
+				opts.sort = [...new Set(pairs.map(x => x[0]))];
+				widget = new (combo ? ui.Combobox : ui.Select)(value, Object.fromEntries(pairs), opts);
+			} else widget = flag ? new ui.Checkbox(value ? '1' : '0', opts) : new ui.Textfield(value, opts);
+			const el = widget.render();
+			target = combo ? el : el.querySelector('select,input');
+			title.htmlFor = target.id;
+			if (combo) {
+				target.setAttribute('role', 'combobox');
+				target.setAttribute('aria-labelledby', title.id);
+				el.setAttribute('aria-expanded', 'false');
+				new MutationObserver(() => el.setAttribute('aria-expanded', String(el.hasAttribute('open'))))
+					.observe(el, { attributes: true, attributeFilter: ['open'] });
+				el.querySelector('.create-item-input').setAttribute('aria-label', label);
+			}
+			mount.replaceChildren(el);
+			mount.inert = disabled;
 		}
-		for (const k of ['min', 'max', 'pattern', 'placeholder']) if (options[k] != null) input.setAttribute(k, options[k]);
-		input.required = !flag && !options.optional;
+		function syncField() {
+			box.hidden = !!options.when && !options.when();
+			const next = !writable || box.hidden || manual;
+			if (next !== disabled) { disabled = next; mount.inert = next; target.toggleAttribute('disabled', next); }
+		}
+		const handle = { node: box, getValue,
+			setValue(v) { if (combo) render(v); else widget.setValue(flag ? (v ? '1' : '0') : v); obj[key] = getValue(); },
+			setChoices(next) { const value = getValue(); entries = next; render(value); obj[key] = getValue(); },
+			setDisabled(v) { manual = v; syncField(); },
+			validate() {
+				if (disabled || flag) return true;
+				widget.triggerValidation();
+				if (widget.isValid()) return true;
+				const details = box.closest('details');
+				if (details) details.open = true;
+				target.focus();
+				throw Error(widget.getValidationError() || _('Check the highlighted field.'));
+			},
+		};
+		render(obj[key] ?? '');
 		const updated = () => {
-			obj[key] = flag ? input.checked : input.value;
+			const value = getValue();
+			if (obj[key] === value) return;
+			obj[key] = value;
 			sync();
 			if (options.change) options.change();
 		};
-		input.addEventListener('input', updated);
-		input.addEventListener('change', updated);
+		mount.addEventListener('widget-change', updated);
+		if (!entries && !flag) mount.addEventListener('input', updated);
 		node.append(box);
-		inputs.push({ input, box, when: options.when });
-		sync();
-		return input;
+		inputs.push({ syncField, handle });
+		syncField();
+		return handle;
 	}
-	function sync() {
-		for (const { box, input, when } of inputs) {
-			box.hidden = !!when && !when();
-			input.disabled = !writable || box.hidden;
-		}
-	}
-	function valid() {
-		for (const { input } of inputs)
-			if (!input.disabled && !input.checkValidity()) {
-				const details = input.closest('details');
-				if (details) details.open = true;
-				input.reportValidity();
-				throw Error(_('Check the highlighted field.'));
-			}
-	}
+	function sync() { for (const input of inputs) input.syncField(); }
+	function valid() { for (const input of inputs) input.handle.validate(); }
 	return { node, field, valid, sync };
 }
 function endpoint(ep) {
