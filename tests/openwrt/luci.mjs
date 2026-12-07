@@ -59,7 +59,7 @@ async function withBrowser(role, run) {
     const ev=async expression=>{const v=await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(v.exceptionDetails)throw Error('Page evaluation failed');return v.result.value;};
     const wait=async expr=>{const end=Date.now()+45000; do{try{const result=await ev(expr);if(result)return result;}catch{}await sleep(140);}while(Date.now()<end);throw Error('Timed out waiting for '+expr);};
     const go=async path=>{await send('Page.navigate',{url:pageBase+path});await wait(`location.pathname.endsWith('/${path}') && document.readyState==='complete'`);};
-    const viewport=width=>send('Emulation.setDeviceMetricsOverride',{width,height:850,deviceScaleFactor:1,mobile:false});
+    const viewport=(width,height)=>send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});
     const hitPoint=async expr=>{
       const target=`(()=>{const x=${expr};return x?.type==='checkbox'?(x.labels[0]||x):x})()`;
       await wait(`!!(${target})`);await ev(`(${target}).scrollIntoView({block:'center'})`);
@@ -184,27 +184,50 @@ if(env.TEST_CERT_OPERATOR)await withBrowser('CERT_OPERATOR',async({go,ev,wait})=
   const denied=await ev(`fetch('/ubus/',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'call',params:[L.env.sessionid,'nginx-webui','addressChoices',{}]})}).then(r=>r.json()).then(m=>m.error?.code??m.result?.[0])`);assert.ok([-32002,6].includes(denied));await go('certificates');await wait(text('Import or replace certificate'));console.log('Certificate-only operator cannot enumerate network candidates.');
 });
 // Compare the theme's actual firewall editor, never an assumed pixel width.
-const referenceWidths=new Map(), modalWidth=`document.querySelector('body.modal-overlay-active .modal').getBoundingClientRect().width`;
+const references=[], widthMismatches=[], modalMetrics=`(()=>{
+  const modal=document.querySelector('body.modal-overlay-active .modal.cbi-modal'), overlay=modal.parentNode;
+  return {width:modal.getBoundingClientRect().width,available:overlay.clientWidth,scrolls:overlay.scrollHeight>overlay.clientHeight};
+})()`;
+const strictWidths=env.TEST_STRICT_FIREWALL_MODAL_WIDTH==='yes';
+if(strictWidths)assert.ok(env.TEST_FIREWALL_OPERATOR,'strict modal widths require the disposable firewall reference account');
 if(env.TEST_FIREWALL_OPERATOR)await withBrowser('FIREWALL_OPERATOR',async({go,viewport,ev,click,hitPoint,wait})=>{
-  for(const width of [1280,390]){
-    await viewport(width);await go('rules');await click(button('Add'));
+  for(const [width,height] of [[1280,850],[390,850],[800,2200]]){
+    await viewport(width,height);await go('rules');await click(button('Add'));
     await wait(`!!document.querySelector('body.modal-overlay-active .modal.cbi-modal')`);
-    await hitPoint(button('Save'));referenceWidths.set(width,await ev(modalWidth));await click(button('Dismiss'));
+    await hitPoint(button('Save'));const stock=await ev(modalMetrics);
+    if(width===800)assert.equal(stock.scrolls,false,'tall viewport must fit the stock editor');
+    await click(button('Dismiss'));
+    // Second stock cbi-modal: a shorter editor on the identical theme,
+    // viewport and scrollbar settings. Neither firewall form is saved.
+    await go('zones');await click(button('Edit'));await click(button('Conntrack Settings'));
+    await hitPoint(button('Dismiss'));const zone=await ev(modalMetrics);
+    console.log(`Stock firewall ${width}×${height}: rule ${stock.width} (scroll=${stock.scrolls}), zone conntrack ${zone.width} (scroll=${zone.scrolls})`);
+    await click(button('Dismiss'));references.push({width,height,stock,zone});
   }
 });
-if(referenceWidths.size)await withBrowser('OPERATOR',async({go,viewport,ev,click,hitPoint,wait})=>{
-  for(const [width,reference] of referenceWidths){
-    await viewport(width);
+if(references.length)await withBrowser('OPERATOR',async({go,viewport,ev,click,hitPoint,wait})=>{
+  for(const {width,height,stock,zone} of references){
+    await viewport(width,height);
     async function measure(name,actions){
       for(const action of actions)await hitPoint(button(action));
-      const actualWidth=await ev(modalWidth);
-      assert.ok(Math.abs(actualWidth-reference)<=1,`${name}: ${actualWidth} vs firewall ${reference} at ${width}`);
-      console.log(`Modal at ${width}: ${name} ${actualWidth}, firewall ${reference}`);
+      const product=await ev(modalMetrics), delta=product.width-stock.width;
+      if(Math.abs(delta)>1)widthMismatches.push(`${width}×${height} ${name}: ${product.width} vs ${stock.width}`);
+      // Comparing native layouts is separate from the strict rule-editor
+      // gate: a classic scrollbar reduces the space available to the theme.
+      if(product.scrolls===stock.scrolls)
+        assert.ok(Math.abs(delta)<=1,`${name} differs from the rule editor with matching scrollbar state`);
+      else if(Math.abs(delta)>1){
+        assert.equal(product.scrolls,zone.scrolls);
+        assert.equal(product.available,zone.available);
+        assert.ok(Math.abs(product.width-zone.width)<=1,`${name} differs from both stock editor geometries`);
+      }
+      console.log(`Modal ${width}×${height}: ${name} ${product.width} (scroll=${product.scrolls}), firewall ${stock.width} (scroll=${stock.scrolls})`);
     }
     await go('sites');await wait(button('Add site'));
-    const gutter=`document.querySelector('#modal_overlay').style.getPropertyValue('scrollbar-gutter')`;
+    const gutter=`getComputedStyle(document.querySelector('#modal_overlay')).scrollbarGutter`;
     const previousGutter=await ev(gutter);
     await click(button('Add site'));await measure('site',['Cancel','Confirm']);
+    assert.equal(await ev(gutter),previousGutter,'plugin must not override the shared overlay gutter');
     await click(button('Path configuration'));await click(button('Edit'));await measure('path',['Cancel','Confirm']);
     await click(button('Cancel'));await measure('restored site',['Cancel','Confirm']);
     await click(button('Cancel'));assert.equal(await ev(gutter),previousGutter);
@@ -217,7 +240,7 @@ if(referenceWidths.size)await withBrowser('OPERATOR',async({go,viewport,ev,click
     }
   }
 });
-await withBrowser('OPERATOR',async({go,ev,field,click,key,wait,select,blockDiscovery})=>{
+await withBrowser('OPERATOR',async({go,ev,field,click,key,wait,select,blockDiscovery,accessible})=>{
   const before=actual('getDraft'),old=actual('status');assert.ok(before.ok&&old.ok);
   const connections=before.config.basic.workerConnections===512?513:512;
   await field(input('workerConnections'),String(connections));
@@ -227,7 +250,12 @@ await withBrowser('OPERATOR',async({go,ev,field,click,key,wait,select,blockDisco
   assert.equal(saved.config.basic.workerConnections,connections);
   // Both cancel levels and both views of / operate on a single unsaved transaction.
   await go('sites');await click(button('Add site'));await field(control('Upstream host'),'origin.example.test');await field(control('Upstream port'),'8080');
-  await click(button('Path configuration'));await wait(text('http://origin.example.test:8080'));await click(button('Edit'));
+  assert.ok(await accessible('Site name','textbox'));assert.ok(!await accessible('Add path route','button'));
+  await click(button('Path configuration'));await wait(text('http://origin.example.test:8080'));
+  assert.ok(!await accessible('Site name','textbox'));assert.ok(await accessible('Add path route','button'));
+  await key('Tab',{windowsVirtualKeyCode:9});
+  assert.ok(await ev(`document.activeElement.closest('[data-tab-title]')?.getAttribute('data-tab-active')==='true'`),'Tab entered a clipped pane');
+  await click(button('Edit'));
   assert.equal(await ev(`(${control('Upstream host')}).value`),'origin.example.test');
   await field(control('Upstream host'),'unused.example.test');await click(button('Cancel'));await wait(text('http://origin.example.test:8080'));
   assert.equal(await ev('document.activeElement.textContent'),'Edit');
@@ -242,13 +270,16 @@ await withBrowser('OPERATOR',async({go,ev,field,click,key,wait,select,blockDisco
   const toggle=control('Enable quick root path configuration');
   await click(toggle);await click(button('Path configuration'));assert.equal(await ev("document.querySelector('.modal tbody').rows.length"),1);await wait(text('http://origin.example.test.:8081'));
   await click(button('Quick configuration'));await click(toggle);assert.equal(await ev(`(${control('Upstream host')}).value`),'origin.example.test');
-  await field(control('Site name'),'tabs-test');await field(control('Exact domains (space separated)'),'tabs.test');
+  const ids=new Set([...(saved.config.sites??[]),...(saved.config.streams??[])].map(row=>row.id));
+  let n=0;while(ids.has('tabs-test-'+n))n++;
+  await field(control('Site name'),'tabs-test-'+n);await field(control('Exact domains (space separated)'),'tabs.test');
   // Type ahead in the closed native select; mouse-opening it would route
   // subsequent keys to a separate platform popup, outside the CDP page.
   await ev(`(${control('Listen IP address')}).focus()`);await key('a',{code:'KeyA',windowsVirtualKeyCode:65,text:'a'});
   assert.equal(await ev(`(${control('Listen IP address')}).value`),'0.0.0.0');
   await field(control('Listen port'),'65536');await click(button('Path configuration'));await click(button('Confirm'));
   assert.equal(await activeTab(),'Quick configuration');assert.ok(await ev(`(${control('Listen port')})===document.activeElement`));
+  assert.ok(await accessible('Site name','textbox'));assert.ok(!await accessible('Add path route','button'));
   await field(control('Listen port'),'8082');await click(summary('HTTPS and site parameters'));await click(control('HTTPS listener'));
   await click(summary('HTTPS and site parameters'));await click(button('Path configuration'));await click(button('Confirm'));
   assert.equal(await activeTab(),'Quick configuration');assert.ok(await ev(`(${control('Certificate')})===document.activeElement && document.activeElement.closest('details').open`));
@@ -315,7 +346,13 @@ await withBrowser('OPERATOR',async({go,ev,field,click,key,wait,select,blockDisco
     await save();assert.deepEqual(actual('getDraft').config.streams.map(s=>s.protocol),['tcp','udp']);
     assert.equal(actual('getDraft').config.streams[0].listen.host,chosenIP);
     } finally { alias('del'); }
-    await withBrowser('READER',async({go,click,wait,accessible})=>{
+    await withBrowser('READER',async({go,ev,click,wait,accessible})=>{
+      await go('sites');await click(button('Details'));
+      const siteName=await accessible('Site name','textbox');
+      assert.equal(siteName?.properties.find(p=>p.name==='disabled')?.value.value,true);
+      await click(button('Path configuration'));assert.ok(!await accessible('Site name','textbox'));
+      await click(button('Details'));assert.ok(await accessible('Path prefix','textbox'));
+      await click(button('Close'));assert.equal(await ev('document.activeElement.textContent'),'Details');
       await go('streams');await click(button('Details'));await wait(text('Stream rule'));
       const host=await accessible('Upstream host','textbox'),listen=await accessible('Listen IP address','combobox'),enabled=await accessible('Enabled','checkbox');
       assert.equal(host?.value?.value,'127.0.0.1');assert.ok(listen?.value?.value.includes(chosenIP));
@@ -342,3 +379,5 @@ await withBrowser('OPERATOR',async({go,ev,field,click,key,wait,select,blockDisco
   await click(button('Apply saved revision'));await wait(text('Saved revision applied.'));const active=actual('status');assert.ok(active.running&&active.masterPID>0&&active.activeGeneration!==old.activeGeneration);
   console.log('Authenticated operator saved and applied; new generation and procd master:',active.activeGeneration,active.masterPID);
 });
+if(widthMismatches.length)console.warn('Outside 1 CSS px of the actual firewall rule editor:',widthMismatches.join('; '));
+if(strictWidths)assert.deepEqual(widthMismatches,[],'Absolute firewall-rule modal width parity (1 CSS px)');
