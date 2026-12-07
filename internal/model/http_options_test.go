@@ -130,3 +130,38 @@ func TestDirectiveRepeatSemantics(t *testing.T) {
 		}
 	}
 }
+
+func TestReviewScopeSemantics(t *testing.T) {
+	types := func(ext string) HTTPParam {
+		return HTTPParam{Name: "types", Children: []HTTPParam{{Name: "text/plain", Value: ext}}}
+	}
+	block := HTTPParam{Name: "location", Value: "/app", Children: []HTTPParam{types("txt"), types("TXT")}}
+	var row *DirectiveError
+	if _, err := NormalizeHTTPParam(block); !errors.As(err, &row) || row.Code != directive.ManagedConflict || !reflect.DeepEqual(row.RowPath, []int{0, 1, 0}) {
+		t.Errorf("sibling types conflict: %v", err)
+	}
+	for _, rows := range [][]HTTPParam{{{Name: "fastcgi_catch_stderr", Value: "first"}, {Name: "fastcgi_catch_stderr", Value: "second"}}, {{Name: "image_filter", Value: "rotate 90"}, {Name: "image_filter", Value: "resize 80 80"}}, {{Name: "image_filter", Value: "crop 80 80"}, {Name: "image_filter", Value: "rotate 270"}}, {types("txt"), {Name: "location", Value: "/app/sub", Children: []HTTPParam{types("txt")}}}} {
+		block.Children = rows
+		if _, err := NormalizeHTTPParam(block); err != nil {
+			t.Errorf("independent operations: %v", err)
+		}
+	}
+	for _, pair := range [][2]string{{"rotate 90", "rotate 180"}, {"resize 16 16", "crop 8 8"}, {"off", "rotate 90"}, {"rotate 90", "test"}} {
+		block.Children = []HTTPParam{{Name: "image_filter", Value: pair[0]}, {Name: "image_filter", Value: pair[1]}}
+		if _, err := NormalizeHTTPParam(block); !errors.Is(err, directive.ManagedConflict) {
+			t.Errorf("conflicting image operations %v: %v", pair, err)
+		}
+	}
+	ep := Endpoint{Host: "127.0.0.1", Port: 8080}
+	c := DefaultConfig()
+	c.Sites = []Site{{ID: "site", Domains: []string{"a.test"}, Listen: ep, Paths: []PathRule{{Prefix: "/", Scheme: "http", Backend: ep}, {Prefix: "/app/admin/", Scheme: "http", Backend: ep}}}}
+	for _, tc := range []struct {
+		child string
+		ok    bool
+	}{{"= /app", true}, {"/app", false}, {"= /app/admin", false}, {"= /app/admin/sub", false}} {
+		c.Sites[0].Paths[0].ExtraParams = []HTTPParam{{Name: "location", Value: tc.child}}
+		if err := Validate(c); (err == nil) != tc.ok {
+			t.Errorf("%s: %v", tc.child, err)
+		}
+	}
+}

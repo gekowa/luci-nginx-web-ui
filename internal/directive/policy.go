@@ -24,7 +24,7 @@ func Check(scope Context, name, value string) (Statement, error) {
 		if !mimeRE.MatchString(name) {
 			return Statement{}, InvalidArguments
 		}
-		a, err := words(value)
+		a, err := words(value, "")
 		if err == nil {
 			err = production("basename+", a)
 		}
@@ -50,6 +50,24 @@ func Check(scope Context, name, value string) (Statement, error) {
 	if !ok {
 		return Statement{}, WrongContext
 	}
+	s, err := checkForm(scope, spec, p, value, true)
+	if err != InvalidArguments {
+		return s, err
+	}
+	for _, f := range reviewedForms[name] {
+		s, err = checkForm(scope, spec, policy{grammar: f.grammar, merge: p.merge}, value, !f.afterTarget)
+		if err == nil {
+			s.MinVersion = f.since
+			return s, nil
+		}
+		if err != InvalidArguments {
+			break
+		}
+	}
+	return Statement{}, err
+}
+func checkForm(scope Context, spec Spec, p policy, value string, targetArity bool) (Statement, error) {
+	name := spec.Name
 	switch p.grammar {
 	case "@managed":
 		return Statement{}, ManagedConflict
@@ -62,7 +80,7 @@ func Check(scope Context, name, value string) (Statement, error) {
 		}
 		value = value[1 : len(value)-1]
 	}
-	args, err := words(value)
+	args, err := words(value, p.grammar)
 	if err != nil {
 		return Statement{}, err
 	}
@@ -84,6 +102,22 @@ func Check(scope Context, name, value string) (Statement, error) {
 	}
 	if err != nil {
 		return Statement{}, err
+	}
+	if targetArity {
+		if err = targetArguments(spec, scope, s.Children != "", len(args)); err != nil {
+			return Statement{}, err
+		}
+	}
+	if name == "image_filter" {
+		switch args[0].Text {
+		case "rotate":
+			s.Key = name + ":rotation"
+		case "crop", "resize":
+			s.Key = name + ":geometry"
+		default:
+			s.Exclusive = true
+			s.Key = name + ":mode"
+		}
 	}
 	if p.grammar == "count size" {
 		n, _ := strconv.ParseUint(args[0].Text, 10, 32)
@@ -122,6 +156,8 @@ func Check(scope Context, name, value string) (Statement, error) {
 func (s *Statement) special(rule, raw string) error {
 	a := s.Args
 	switch rule {
+	case "@none":
+		return production("", a)
 	case "@legacyTime", "@legacySize", "@legacyBool":
 		if len(a) != 1 || a[0].Text != raw {
 			return InvalidArguments
@@ -232,7 +268,8 @@ func (s *Statement) special(rule, raw string) error {
 		}
 		if err := production("variable text?", a); err != nil {
 			return err
-		} // Derived variables may use built-ins, not other derived values: do not
+		}
+		// Derived variables may use built-ins, not other derived values: do not
 		// create recursive or exponentially expanding request-time substitutions.
 		if len(a) == 2 {
 			for _, part := range a[1].Parts {
@@ -247,12 +284,16 @@ func (s *Statement) special(rule, raw string) error {
 		if len(a) == 1 && validateArg("externalURL", &a[0]) == nil {
 			return nil
 		}
-		if len(a) < 1 || len(a) > 2 || !uintRange(a[0].Text, 200, 599) {
+		if len(a) < 1 || len(a) > 2 {
 			return InvalidArguments
 		}
-		a[0].Kind = "status"
+		status, err := strconv.ParseUint(a[0].Text, 10, 16)
+		if err != nil || status < 200 || status > 599 {
+			return InvalidArguments
+		}
+		a[0] = Argument{Kind: "status", Text: strconv.FormatUint(status, 10)}
 		if len(a) == 2 {
-			if member(a[0].Text, "301|302|303|307|308") {
+			if status == 301 || status == 302 || status == 303 || status == 307 || status == 308 {
 				if validateArg("externalURL", &a[1]) != nil {
 					return RestrictedResource
 				}
@@ -325,8 +366,7 @@ func (s *Statement) special(rule, raw string) error {
 			case "min_uses":
 				ok = s.Name == "open_log_file_cache" && uintRange(v, 1, 65535)
 			case "valid", "inactive":
-				_, ok = quantity(v, timeUnits, 7*86400000)
-				ok = ok && !strings.HasSuffix(v, "ms") && (k != "valid" || s.Name != "open_file_cache")
+				ok = duration(v, 7*86400000, false) && (k != "valid" || s.Name != "open_file_cache")
 			default:
 				ok = false
 			}

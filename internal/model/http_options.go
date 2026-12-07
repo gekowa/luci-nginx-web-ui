@@ -55,6 +55,7 @@ type treeScope struct {
 	paths                      []PathRule
 	owner, parent              string
 	exact, defaults, accessLog bool
+	extensions                 map[string]bool // shared only by MIME entries in sibling types blocks
 }
 
 func (t treeScope) child(next string, exact bool) (treeScope, bool) {
@@ -64,7 +65,7 @@ func (t treeScope) child(next string, exact bool) (treeScope, bool) {
 	for _, p := range t.paths {
 		if p.Prefix != t.owner && strings.HasPrefix(p.Prefix, t.owner) {
 			bare := strings.TrimSuffix(p.Prefix, "/")
-			if strings.HasPrefix(next, p.Prefix) || strings.HasPrefix(p.Prefix, next) || next == bare {
+			if strings.HasPrefix(next, p.Prefix) || !exact && strings.HasPrefix(p.Prefix, next) || next == bare {
 				return t, false
 			}
 		}
@@ -77,6 +78,7 @@ func checkRows(rows []HTTPParam, scope directive.Context, pos position, budget *
 		return nil
 	}
 	keys := map[string]bool{}
+	var extensions map[string]bool
 	for i, p := range rows {
 		at := pos.row(i)
 		if at.depth > maxDirectiveDepth || *budget <= 0 {
@@ -90,12 +92,13 @@ func checkRows(rows []HTTPParam, scope directive.Context, pos position, budget *
 		if tree.accessLog && s.Name == "access_log" {
 			return at.failure(directive.ManagedConflict)
 		}
-		if s.Merge == directive.Ordered {
+		if s.Merge != directive.Single {
 			if prior, found := keys[s.Name]; found && (prior || s.Exclusive) {
 				return at.failure(directive.ManagedConflict)
 			}
 			keys[s.Name] = s.Exclusive
-		} else {
+		}
+		if s.Merge != directive.Ordered {
 			if keys[s.Key] {
 				return at.failure(directive.ManagedConflict)
 			}
@@ -104,10 +107,10 @@ func checkRows(rows []HTTPParam, scope directive.Context, pos position, budget *
 		if scope == directive.Types {
 			for _, a := range s.Args {
 				k := strings.ToLower(a.Text)
-				if keys[k] {
+				if tree.extensions[k] {
 					return at.failure(directive.ManagedConflict)
 				}
-				keys[k] = true
+				tree.extensions[k] = true
 			}
 		}
 		if s.Children == "" {
@@ -117,6 +120,12 @@ func checkRows(rows []HTTPParam, scope directive.Context, pos position, budget *
 			continue
 		}
 		child := tree
+		if s.Children == directive.Types {
+			if extensions == nil {
+				extensions = map[string]bool{}
+			}
+			child.extensions = extensions
+		}
 		if s.Name == "location" {
 			var ok bool
 			child, ok = tree.child(s.Args[len(s.Args)-1].Text, len(s.Args) == 2 && s.Args[0].Text == "=")

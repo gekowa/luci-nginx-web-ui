@@ -48,22 +48,28 @@ type Argument struct {
 	Parts []Part
 }
 type Statement struct {
-	Name      string
-	Args      []Argument
-	Merge     Merge
-	Key       string
-	Children  Context
-	Exclusive bool
+	Name       string
+	Args       []Argument
+	Merge      Merge
+	Key        string
+	Children   Context
+	Exclusive  bool
+	MinVersion string // Matched syntax alternative’s documented Nginx version; empty for the base form.
 }
 type policy struct {
 	grammar string
 	merge   Merge
 }
 
+type versionedForm struct {
+	grammar, since string
+	afterTarget    bool
+}
+
 // The form is not a configuration parser. Each argument is either one bare word
 // or one quoted string. Spaces and punctuation inside quotes are data. Quoted
 // escapes are limited to quoting and backslash itself; no C/control escapes.
-func words(s string) ([]Argument, error) {
+func words(s, pattern string) ([]Argument, error) {
 	if len(s) > 4096 || !utf8.ValidString(s) || strings.IndexFunc(s, unicode.IsControl) >= 0 {
 		return nil, InvalidArguments
 	}
@@ -77,12 +83,19 @@ func words(s string) ([]Argument, error) {
 			return nil, InvalidArguments
 		}
 		var word string
+		// A backslash in a regex belongs to its regex grammar, not to a
+		// shell/config expression. Keep it intact only in that argument position.
+		rx := pattern == "safeRegex+" || pattern == "splitRegex" || pattern == "@rewrite" && len(a) == 0 || pattern == "@if" && len(a) == 2 && member(a[1].Text, "~|~*|!~|!~*")
 		if q := s[i]; q == '"' || q == '\'' {
 			i++
 			var b strings.Builder
 			start := i
 			for i < len(s) && s[i] != q {
 				if s[i] == '\\' {
+					if rx && i+1 < len(s) && s[i+1] != q && s[i+1] != '\\' {
+						i += 2
+						continue
+					}
 					b.WriteString(s[start:i])
 					i++
 					if i == len(s) || (s[i] != q && s[i] != '\\') {
@@ -109,9 +122,14 @@ func words(s string) ([]Argument, error) {
 			start := i
 			for i < len(s) && s[i] != ' ' {
 				switch s[i] {
-				case ';', '#', '\'', '"', '\\', '}':
-					return nil, InvalidArguments
+				case '\\', '}':
+					if !rx {
+						return nil, InvalidArguments
+					}
 				case '{':
+					if rx {
+						break
+					}
 					if i == start || s[i-1] != '$' {
 						return nil, InvalidArguments
 					}
@@ -125,6 +143,8 @@ func words(s string) ([]Argument, error) {
 						}
 					}
 					i += j + 1
+				case ';', '#', '\'', '"':
+					return nil, InvalidArguments
 				}
 				i++
 			}

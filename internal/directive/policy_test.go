@@ -14,6 +14,7 @@ func TestReviewedPolicy(t *testing.T) {
 	var groups []struct {
 		Grammar, Sample, Reason string
 		Names                   []string
+		Alternatives            []struct{ Sample, MinVersion string }
 	}
 	if err = json.Unmarshal(data, &groups); err != nil {
 		t.Fatal(err)
@@ -33,6 +34,12 @@ func TestReviewedPolicy(t *testing.T) {
 				}
 			} else if err != nil {
 				t.Errorf("%s sample: %v", n, err)
+			}
+			for _, a := range g.Alternatives {
+				form, err := Check(Location, n, a.Sample)
+				if err != nil || form.MinVersion != a.MinVersion {
+					t.Errorf("%s alternative %s: floor=%s err=%v", n, a.MinVersion, form.MinVersion, err)
+				}
 			}
 		}
 	}
@@ -76,5 +83,39 @@ func TestTypedArgumentParts(t *testing.T) {
 	parts := s.Args[1].Parts
 	if s.Merge != Keyed || s.Key != "proxy_set_header:x-example" || len(parts) != 3 || parts[0] != (Part{Text: "via "}) || parts[1] != (Part{Text: "scheme", Variable: true}) || parts[2] != (Part{Text: "X"}) {
 		t.Fatalf("lost literal/variable boundaries: %+v", s)
+	}
+}
+
+func TestReviewedTargetForms(t *testing.T) {
+	for _, tc := range []struct {
+		n, v string
+		ok   bool
+	}{
+		{"return", "HTTP://example.test/", false}, {"rewrite", "^/old HtTpS://example.test/new", false}, {"return", "0302 private", false}, {"return", "0302 https://example.test/", true},
+		{"proxy_cookie_flags", "session secure httponly samesite=lax", true}, {"proxy_cookie_flags", "session secure httponly samesite=lax nosecure", false}, {"keepalive_disable", "msie6 safari msie6", false},
+		{"gzip_disable", `'MSIE [4-6]\.'`, true}, {"if", `($scheme ~ ^(http|https)[0-9]?\.)`, true}, {"gzip_disable", `^(ab+)+$`, false}, {"gzip_disable", `(?=hello)`, false}, {"gzip_disable", `"^a{1,1000}$"`, false},
+		{"gzip_types", "*", true}, {"default_type", "*", false}, {"proxy_cache_use_stale", "http_502 http_504", true}, {"fastcgi_cache_use_stale", "http_502", false},
+		{"client_body_timeout", "1m30s", true}, {"client_body_timeout", "1s3m", false}, {"client_body_timeout", "7d1s", false}, {"expires", "modified -1h30m", true}, {"keepalive_timeout", "30s 1s5ms", false},
+		{"proxy_redirect", "https://example.test/ /", true}, {"proxy_redirect", "https://example.test/ //other.test/", false}, {"rewrite", "^/old /local", false},
+	} {
+		s, err := Check(Location, tc.n, tc.v)
+		if (err == nil) != tc.ok {
+			t.Errorf("%s %s: %v", tc.n, tc.v, err)
+		}
+		if tc.n == "return" && tc.ok && err == nil && (s.Args[0].Text != "302" || s.Args[1].Kind != "externalURL") {
+			t.Errorf("redirect was not typed canonically: %+v", s)
+		}
+	}
+}
+
+func TestReviewedVersionFloors(t *testing.T) {
+	for _, tc := range []struct{ n, v, floor string }{{"proxy_limit_rate", "4k", ""}, {"proxy_limit_rate", "$server_port", "1.27.0"}, {"fastcgi_limit_rate", "$proxy_port", "1.27.0"}, {"limit_rate_after", "$server_port", "1.17.0"}, {"auth_jwt_key_cache", "1m refresh_on_miss", "1.31.8"}} {
+		s, e := Check(Location, tc.n, tc.v)
+		if e != nil || s.MinVersion != tc.floor {
+			t.Errorf("%s %s: version=%s err=%v", tc.n, tc.v, s.MinVersion, e)
+		}
+	}
+	if _, err := Check(Location, "proxy_limit_rate", "$request_body"); err != RestrictedResource {
+		t.Errorf("version alternative expanded unsafe variable: %v", err)
 	}
 }

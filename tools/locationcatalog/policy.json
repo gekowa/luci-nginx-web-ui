@@ -340,7 +340,7 @@
     ]
   },
   {
-    "grammar": "",
+    "grammar": "@none",
     "sample": "",
     "names": [
       "types"
@@ -348,7 +348,7 @@
     "merge": "ordered"
   },
   {
-    "grammar": "",
+    "grammar": "@none",
     "sample": "",
     "names": [
       "break"
@@ -356,7 +356,7 @@
     "merge": "ordered"
   },
   {
-    "grammar": "",
+    "grammar": "@none",
     "sample": "",
     "names": [
       "internal"
@@ -478,7 +478,6 @@
       "fastcgi_buffer_size",
       "fastcgi_busy_buffers_size",
       "fastcgi_cache_max_range_offset",
-      "fastcgi_limit_rate",
       "fastcgi_max_temp_file_size",
       "fastcgi_send_lowat",
       "fastcgi_socket_rcvbuf",
@@ -494,8 +493,6 @@
       "image_filter_buffer",
       "js_fetch_buffer_size",
       "js_fetch_max_response_buffer_size",
-      "limit_rate",
-      "limit_rate_after",
       "memcached_buffer_size",
       "mp4_buffer_size",
       "mp4_max_buffer_size",
@@ -503,7 +500,6 @@
       "proxy_buffer_size",
       "proxy_busy_buffers_size",
       "proxy_cache_max_range_offset",
-      "proxy_limit_rate",
       "proxy_max_temp_file_size",
       "proxy_send_lowat",
       "proxy_socket_rcvbuf",
@@ -513,7 +509,6 @@
       "scgi_buffer_size",
       "scgi_busy_buffers_size",
       "scgi_cache_max_range_offset",
-      "scgi_limit_rate",
       "scgi_max_temp_file_size",
       "scgi_socket_rcvbuf",
       "scgi_socket_sndbuf",
@@ -531,7 +526,6 @@
       "uwsgi_buffer_size",
       "uwsgi_busy_buffers_size",
       "uwsgi_cache_max_range_offset",
-      "uwsgi_limit_rate",
       "uwsgi_max_temp_file_size",
       "uwsgi_socket_rcvbuf",
       "uwsgi_socket_sndbuf",
@@ -610,7 +604,7 @@
     ]
   },
   {
-    "grammar": "mime+",
+    "grammar": "mimeSelector+",
     "sample": "text/plain",
     "names": [
       "addition_types",
@@ -657,7 +651,6 @@
     "sample": "example",
     "names": [
       "ancient_browser_value",
-      "fastcgi_catch_stderr",
       "modern_browser_value",
       "userid_p3p"
     ]
@@ -673,7 +666,14 @@
     ]
   },
   {
-    "grammar": "seconds =refresh_on_miss?",
+    "grammar": "seconds",
+    "alternatives": [
+      {
+        "grammar": "seconds =refresh_on_miss",
+        "sample": "1m refresh_on_miss",
+        "minVersion": "1.31.8"
+      }
+    ],
     "sample": "5s",
     "names": [
       "auth_jwt_key_cache"
@@ -769,7 +769,6 @@
     "sample": "error timeout",
     "names": [
       "fastcgi_cache_use_stale",
-      "proxy_cache_use_stale",
       "scgi_cache_use_stale",
       "uwsgi_cache_use_stale"
     ]
@@ -800,8 +799,7 @@
     "grammar": "=off / =error|timeout|invalid_response|not_found+",
     "sample": "error timeout",
     "names": [
-      "db_next_upstream",
-      "memcached_next_upstream"
+      "db_next_upstream"
     ]
   },
   {
@@ -813,6 +811,13 @@
   },
   {
     "grammar": "=off / =error|timeout|invalid_header|http_500|http_503|http_403|http_404|http_429|non_idempotent+",
+    "alternatives": [
+      {
+        "grammar": "=error|denied|timeout|invalid_header|http_500|http_503|http_403|http_404|http_429|non_idempotent+",
+        "sample": "denied",
+        "minVersion": "1.29.3"
+      }
+    ],
     "sample": "error timeout",
     "names": [
       "fastcgi_next_upstream",
@@ -822,6 +827,13 @@
   },
   {
     "grammar": "=off / =error|timeout|invalid_header|http_500|http_502|http_503|http_504|http_403|http_404|http_429|non_idempotent+",
+    "alternatives": [
+      {
+        "grammar": "=error|denied|timeout|invalid_header|http_500|http_502|http_503|http_504|http_403|http_404|http_429|non_idempotent+",
+        "sample": "denied",
+        "minVersion": "1.29.3"
+      }
+    ],
     "sample": "error timeout",
     "names": [
       "grpc_next_upstream",
@@ -904,7 +916,8 @@
     "sample": "resize 64 64",
     "names": [
       "image_filter"
-    ]
+    ],
+    "merge": "keyed"
   },
   {
     "grammar": "quality",
@@ -1034,7 +1047,7 @@
     ]
   },
   {
-    "grammar": "=default|off / externalURL externalURL",
+    "grammar": "=default|off / externalURL externalURL / externalURL uri",
     "sample": "off",
     "names": [
       "proxy_redirect"
@@ -1304,6 +1317,67 @@
       "uwsgi_ssl_session_reuse",
       "uwsgi_ssl_verify",
       "xslt_last_modified"
+    ]
+  },
+  {
+    "grammar": "size",
+    "sample": "4k",
+    "names": [
+      "proxy_limit_rate",
+      "fastcgi_limit_rate",
+      "scgi_limit_rate",
+      "uwsgi_limit_rate"
+    ],
+    "alternatives": [
+      {
+        "grammar": "rateVariable",
+        "sample": "$server_port",
+        "minVersion": "1.27.0"
+      }
+    ]
+  },
+  {
+    "grammar": "size",
+    "sample": "4k",
+    "names": [
+      "limit_rate",
+      "limit_rate_after"
+    ],
+    "alternatives": [
+      {
+        "grammar": "rateVariable",
+        "sample": "$server_port",
+        "minVersion": "1.17.0"
+      }
+    ]
+  },
+  {
+    "grammar": "string",
+    "sample": "example",
+    "names": [
+      "fastcgi_catch_stderr"
+    ],
+    "merge": "ordered"
+  },
+  {
+    "grammar": "=off / =error|timeout|invalid_header|updating|http_500|http_502|http_503|http_504|http_403|http_404|http_429+",
+    "sample": "http_502 http_504",
+    "names": [
+      "proxy_cache_use_stale"
+    ]
+  },
+  {
+    "grammar": "=off / =error|timeout|invalid_response|not_found+",
+    "sample": "timeout",
+    "names": [
+      "memcached_next_upstream"
+    ],
+    "alternatives": [
+      {
+        "grammar": "=error|timeout|invalid_response|not_found|denied+",
+        "sample": "denied",
+        "minVersion": "1.29.3"
+      }
     ]
   }
 ]

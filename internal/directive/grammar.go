@@ -17,7 +17,6 @@ var (
 	hostRE    = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$`)
 	cipherRE  = regexp.MustCompile(`^[A-Za-z0-9:!+_-]{1,200}$`)
 	versionRE = regexp.MustCompile(`^[0-9]{1,4}(\.[0-9]{1,4}){0,3}$`)
-	regexRE   = regexp.MustCompile(`^\^?[A-Za-z0-9/_.() -]+\$?$`)
 )
 
 func hostName(s string) bool {
@@ -56,6 +55,41 @@ func quantity(s string, units map[string]uint64, max uint64) (uint64, bool) {
 
 var sizeUnits = map[string]uint64{"": 1, "k": 1 << 10, "K": 1 << 10, "m": 1 << 20, "M": 1 << 20, "g": 1 << 30, "G": 1 << 30}
 var timeUnits = map[string]uint64{"": 1000, "ms": 1, "s": 1000, "m": 60000, "h": 3600000, "d": 86400000, "w": 604800000}
+
+// Nginx time components appear in descending units. Bound the aggregate,
+// not each component independently; a bare final number denotes seconds.
+func duration(s string, max uint64, msec bool) bool {
+	if s == "" {
+		return false
+	}
+	previous := ^uint64(0)
+	for len(s) > 0 {
+		i := 0
+		for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+			i++
+		}
+		digits := s[:i]
+		s = s[i:]
+		unit := ""
+		if strings.HasPrefix(s, "ms") {
+			unit, s = "ms", s[2:]
+		} else if s != "" && s[0] != ' ' {
+			unit, s = s[:1], s[1:]
+		}
+		factor, ok := timeUnits[unit]
+		if !ok || factor >= previous || unit == "ms" && !msec || !uintRange(digits, 0, max/factor) {
+			return false
+		}
+		n, _ := strconv.ParseUint(digits, 10, 64)
+		max -= n * factor
+		previous = factor
+		s = strings.TrimLeft(s, " ")
+		if unit == "" && s != "" {
+			return false
+		}
+	}
+	return true
+}
 
 func member(s, options string) bool {
 	for options != "" {
@@ -101,6 +135,17 @@ func validateArg(kind string, a *Argument) error {
 			ok = identRE.MatchString(s)
 		case "mime":
 			ok = mimeRE.MatchString(s)
+		case "mimeSelector":
+			ok = s == "*" || mimeRE.MatchString(s)
+		case "rateVariable":
+			if err := validateArg("variable", a); err != nil {
+				return err
+			}
+			if !member(a.Parts[0].Text, "server_port|proxy_port|status") {
+				return RestrictedResource
+			}
+			a.Kind = "rateVariable"
+			ok = true
 		case "uri":
 			ok = pathURI(s)
 		case "hostname":
@@ -109,7 +154,7 @@ func validateArg(kind string, a *Argument) error {
 			ok = hostName(strings.TrimPrefix(s, "*.")) || member(s, "none|blocked|server_names")
 		case "externalURL":
 			u, e := url.Parse(s)
-			ok = e == nil && (u.Scheme == "https" || u.Scheme == "http") && u.User == nil && hostName(u.Hostname()) && u.Opaque == "" && !strings.ContainsAny(s, "$\\ \"'{};")
+			ok = e == nil && (strings.HasPrefix(s, "https://") || strings.HasPrefix(s, "http://")) && u.User == nil && hostName(u.Hostname()) && u.Opaque == "" && !strings.ContainsAny(s, "$\\ \"'{};")
 		case "level":
 			ok = uintRange(s, 1, 9)
 		case "quality":
@@ -125,21 +170,18 @@ func validateArg(kind string, a *Argument) error {
 		case "responseError":
 			ok = uintRange(s, 400, 599)
 		case "time":
-			_, ok = quantity(s, timeUnits, 7*86400000)
+			ok = duration(s, 7*86400000, true)
 		case "seconds":
-			_, ok = quantity(s, timeUnits, 7*86400000)
-			ok = ok && !strings.HasSuffix(s, "ms")
+			ok = duration(s, 7*86400000, false)
 		case "daily":
 			if strings.HasPrefix(s, "@") {
-				_, ok = quantity(s[1:], timeUnits, 86400000)
-				ok = ok && !strings.HasSuffix(s, "ms")
+				ok = duration(s[1:], 86400000, false)
 			}
 		case "expiry":
 			if len(s) > 0 && (s[0] == '+' || s[0] == '-') {
 				s = s[1:]
 			}
-			_, ok = quantity(s, timeUnits, 7*86400000)
-			ok = ok && !strings.HasSuffix(s, "ms")
+			ok = duration(s, 7*86400000, false)
 		case "size":
 			_, ok = quantity(s, sizeUnits, 64<<20)
 		case "cookieFlag":
@@ -157,10 +199,11 @@ func validateArg(kind string, a *Argument) error {
 			_, p := netip.ParsePrefix(s)
 			ok = s == "all" || s == "unix:" || e == nil && ip.Zone() == "" || p == nil
 		case "safeRegex", "splitRegex":
-			if len(s) <= 256 && regexRE.MatchString(s) {
-				rx, e := regexp.Compile(s)
-				ok = e == nil && (kind != "splitRegex" || rx.NumSubexp() == 2)
+			captures := -1
+			if kind == "splitRegex" {
+				captures = 2
 			}
+			ok = boundedRegex(s, captures)
 		}
 	}
 	if !ok {
