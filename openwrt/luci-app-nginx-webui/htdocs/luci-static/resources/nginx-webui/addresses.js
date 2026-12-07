@@ -19,8 +19,27 @@ function listeners(data, current) {
 		options.push([current, current + ' · ' + (data.listenersKnown ? _('Currently unassigned') : _('Saved address'))]);
 	return options;
 }
-function upstreams(data) {
-	return data.upstreams.map(a => [a.ip, a.name ? a.name + ' · ' + a.ip : a.ip]);
+function upstreamHost(value) {
+	const dns = value.replace(/\.$/, '');
+	if (dns.length <= 253 && !/^\d+$/.test(dns.slice(dns.lastIndexOf('.') + 1)) &&
+		dns.split('.').every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label))) return true;
+	// URL parses IPv6 compression and embedded IPv4; restrict the input to a
+	// literal first and exclude mapped IPv4, as the backend does.
+	if (/^[0-9a-f:.]+$/i.test(value)) {
+		try {
+			if (value.includes(':')) {
+				if (!new URL('http://[' + value + ']/').hostname.startsWith('[::ffff:')) return true;
+			} else if (new URL('http://' + value + '/').hostname === value && /^\d+\.\d+\.\d+\.\d+$/.test(value)) return true;
+		} catch { /* Not an IP literal. */ }
+	}
+	return _('Enter a valid IP address or DNS name.');
+}
+function upstreamField(data) {
+	return {
+		suggestions: data.upstreams.map(a => [a.ip, a.name ? a.name + ' · ' + a.ip : a.ip]),
+		validate: upstreamHost,
+		help: _('Choose an address or enter a host name and press Enter.'),
+	};
 }
 function warning(data, write) {
 	return write && (!data.listenersKnown || !data.upstreamsKnown)
@@ -29,4 +48,4 @@ function warning(data, write) {
 		  ])
 		: E('span');
 }
-return baseclass.extend({ load, listeners, upstreams, warning });
+return baseclass.extend({ load, listeners, upstreamField, warning });

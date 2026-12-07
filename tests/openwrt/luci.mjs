@@ -55,9 +55,17 @@ async function withBrowser(role, run) {
     const ua=await send('Browser.getVersion');
     const language=lang=>send('Network.setUserAgentOverride',{userAgent:ua.userAgent,acceptLanguage:lang});await language('en-US');
     const ev=async expression=>{const v=await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(v.exceptionDetails)throw Error('Page evaluation failed');return v.result.value;};
-    const wait=async expr=>{const end=Date.now()+45000; do{try{if(await ev(expr))return;}catch{}await sleep(140);}while(Date.now()<end);throw Error('Timed out waiting for '+expr);};
+    const wait=async expr=>{const end=Date.now()+45000; do{try{const result=await ev(expr);if(result)return result;}catch{}await sleep(140);}while(Date.now()<end);throw Error('Timed out waiting for '+expr);};
     const go=async path=>{await send('Page.navigate',{url:base+path});await wait(`location.pathname.endsWith('/${path}') && document.readyState==='complete'`);};
-    const click=async expr=>{await wait(`!!(${expr})`);const pt=await ev(`(()=>{const target=${expr},x=target.type==='checkbox'?(target.labels[0]||target):target;x.scrollIntoView({block:'center'});const r=x.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);for(const type of ['mousePressed','mouseReleased'])await send('Input.dispatchMouseEvent',{type,...pt,button:'left',clickCount:1});};
+    const click=async expr=>{
+      const target=`(()=>{const x=${expr};return x?.type==='checkbox'?(x.labels[0]||x):x})()`;
+      await wait(`!!(${target})`);await ev(`(${target}).scrollIntoView({block:'center'})`);
+      const point=`(()=>{const x=${target},r=x.getBoundingClientRect(),px=r.x+r.width/2,py=r.y+r.height/2;return x.contains(document.elementFromPoint(px,py))?{x:px,y:py}:null})()`;
+      // A LuCI dropdown animates and positions its menu after opening. A
+      // non-zero rectangle alone may still point at the form underneath.
+      const pt=await wait(point);
+      for(const type of ['mousePressed','mouseReleased'])await send('Input.dispatchMouseEvent',{type,...pt,button:'left',clickCount:1});
+    };
     const key=async (k,params={})=>{for(const type of ['keyDown','keyUp'])await send('Input.dispatchKeyEvent',{type,key:k,...params});};
     const field=async(expr,value)=>{
       await wait(`(${expr})?.offsetWidth > 0`);
@@ -94,9 +102,13 @@ async function withBrowser(role, run) {
       driver('dialog', 'accept');
       await pressed;
     }
+    const accessible=async(name,role)=>{
+      const {nodes}=await send('Accessibility.getFullAXTree');
+      return nodes.find(n=>!n.ignored && n.name?.value===name && n.role?.value===role);
+    };
     const observeDiscovery=()=>send('Fetch.enable',{patterns:[{urlPattern:'*ubus*',requestStage:'Request'}]});
     const blockDiscovery=async blocked=>{rejectDiscovery=blocked;await (blocked?observeDiscovery():send('Fetch.disable'));};
-    await click(button('Log in'));await wait(text('Editing draft revision'));await run({go,ev,field,click,wait,language,select,confirmClick,blockDiscovery,observeDiscovery,discoveryCount:()=>discoveryRequests});
+    await click(button('Log in'));await wait(text('Editing draft revision'));await run({go,ev,field,click,wait,language,select,confirmClick,blockDiscovery,observeDiscovery,discoveryCount:()=>discoveryRequests,accessible});
   } finally {try {if(driver)driver('close');} finally {child.kill('SIGTERM');await closed;rmSync(dir,{recursive:true,force:true});}}
 }
 
@@ -180,12 +192,14 @@ await withBrowser('OPERATOR',async({go,ev,field,click,wait,select,blockDiscovery
   assert.equal(await ev('document.activeElement.textContent'),'Edit');
   await click(button('Edit'));await click(button('Confirm'));await click(button('Edit'));
   assert.equal(await ev(`(${control('Upstream host')}).value`),'origin.example.test');await click(button('Cancel'));
-  await click(button('Add path route'));await field(control('Path prefix'),'/');await field(control('Upstream host'),'other.test');await field(control('Upstream port'),'8081');await click(button('Confirm'));await wait(text('Duplicate path prefix.'));
+  await click(button('Add path route'));await field(control('Path prefix'),'/');await field(control('Upstream host'),'origin.example.test.');await field(control('Upstream port'),'8081');await click(button('Confirm'));await wait(text('Duplicate path prefix.'));
   await field(control('Path prefix'),'/api/');await click(button('Confirm'));await click(button('Quick configuration'));
   const toggle=control('Enable quick root path configuration');
-  await click(toggle);await click(button('Path configuration'));assert.equal(await ev("document.querySelector('.modal tbody').rows.length"),1);await wait(text('http://other.test:8081'));
+  await click(toggle);await click(button('Path configuration'));assert.equal(await ev("document.querySelector('.modal tbody').rows.length"),1);await wait(text('http://origin.example.test.:8081'));
   await click(button('Quick configuration'));await click(toggle);assert.equal(await ev(`(${control('Upstream host')}).value`),'origin.example.test');
   await click(button('Cancel'));assert.deepEqual(actual('getDraft'),saved);
+  await go('streams');await click(button('Add Stream rule'));await field(control('Upstream host'),'origin.example.test.');
+  assert.equal(await ev(`(${control('Upstream host')}).value`),'origin.example.test.');await click(button('Cancel'));
   await go('certificates');await click(button('Import or replace certificate'));await click(button('Import PEM'));await wait(text('Both the full chain and private key are required.'));await click(button('Close'));assert.deepEqual(actual('getDraft'),saved);
   await go('settings');await wait(text('Editing draft revision'));
   if (env.TEST_TRAFFIC_INPUT) {
@@ -241,6 +255,13 @@ await withBrowser('OPERATOR',async({go,ev,field,click,wait,select,blockDiscovery
     await save();assert.deepEqual(actual('getDraft').config.streams.map(s=>s.protocol),['tcp','udp']);
     assert.equal(actual('getDraft').config.streams[0].listen.host,chosenIP);
     } finally { alias('del'); }
+    await withBrowser('READER',async({go,click,wait,accessible})=>{
+      await go('streams');await click(button('Details'));await wait(text('Stream rule'));
+      const host=await accessible('Upstream host','textbox'),listen=await accessible('Listen IP address','combobox'),enabled=await accessible('Enabled','checkbox');
+      assert.equal(host?.value?.value,'127.0.0.1');assert.ok(listen?.value?.value.includes(chosenIP));
+      assert.equal(enabled?.properties.find(p=>p.name==='checked')?.value.value,'true');
+      for(const n of [host,listen,enabled])assert.equal(n.properties.find(p=>p.name==='disabled')?.value.value,true);
+    });
     // Lost address: distinguish a successful enumeration from an unavailable one.
     for(const failed of [true,false]){
       await blockDiscovery(failed);await go('sites');await click(button('Edit'));

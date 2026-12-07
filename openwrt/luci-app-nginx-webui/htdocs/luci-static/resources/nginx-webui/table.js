@@ -1,5 +1,6 @@
 'use strict';
 'require baseclass';
+'require dom';
 'require ui';
 'require nginx-webui.editor as editor';
 
@@ -15,7 +16,7 @@ function close(value) {
 	if (parent) show(parent);
 	else {
 		ui.hideModal();
-		f.dialog.replaceChildren();
+		dom.content(f.dialog, null);
 	}
 	f.resolve(value);
 	if (f.focus && f.focus.isConnected) f.focus.focus();
@@ -57,6 +58,10 @@ function dialog(title, body, accept, label, onClose) {
 					'cbi-button-save'
 				)
 			);
+		// showModal() cleans the old tree's widget registry. Park the live
+		// parent first; showing it again will clean only the discarded child.
+		const parent = stack[stack.length - 1];
+		if (parent) parent.dialog.replaceChildren();
 		stack.push(f);
 		show(f);
 	});
@@ -158,16 +163,16 @@ function form(obj, writable) {
 					return options.validate ? options.validate(v) : true;
 				},
 			};
-			if (entries) {
+			if (entries && !(combo && disabled)) {
 				const pairs = entries.map(x => Array.isArray(x) ? x : [x, x]);
 				if (!combo && value && !pairs.some(([key]) => key === value)) pairs.push([value, value]);
 				opts.sort = [...new Set(pairs.map(x => x[0]))];
 				widget = new (combo ? ui.Combobox : ui.Select)(value, Object.fromEntries(pairs), opts);
 			} else widget = flag ? new ui.Checkbox(value ? '1' : '0', opts) : new ui.Textfield(value, opts);
 			const el = widget.render();
-			target = combo ? el : el.querySelector('select,input');
+			target = combo && !disabled ? el : el.querySelector('select,input');
 			title.htmlFor = target.id;
-			if (combo) {
+			if (combo && !disabled) {
 				target.setAttribute('role', 'combobox');
 				target.setAttribute('aria-labelledby', title.id);
 				el.setAttribute('aria-expanded', 'false');
@@ -175,13 +180,17 @@ function form(obj, writable) {
 					.observe(el, { attributes: true, attributeFilter: ['open'] });
 				el.querySelector('.create-item-input').setAttribute('aria-label', label);
 			}
-			mount.replaceChildren(el);
-			mount.inert = disabled;
+			dom.content(mount, el);
 		}
 		function syncField() {
 			box.hidden = !!options.when && !options.when();
 			const next = !writable || box.hidden || manual;
-			if (next !== disabled) { disabled = next; mount.inert = next; target.toggleAttribute('disabled', next); }
+			if (next === disabled) return;
+			disabled = next;
+			// A rich dropdown is a focusable div, not a natively disabled input.
+			// Show its value in a disabled Textfield instead of hiding it from AT.
+			if (combo) render(getValue());
+			else target.disabled = next;
 		}
 		const handle = { node: box, getValue,
 			setValue(v) { if (combo) render(v); else widget.setValue(flag ? (v ? '1' : '0') : v); obj[key] = getValue(); },

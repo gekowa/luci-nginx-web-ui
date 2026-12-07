@@ -1,5 +1,6 @@
 'use strict';
 'require baseclass';
+'require dom';
 'require nginx-webui.editor as editor';
 'require nginx-webui.table as table';
 const names = [
@@ -30,8 +31,8 @@ function editParams(rows, writable) {
 				: '';
 	}
 	function render() {
-		list.replaceChildren(
-			...rows.map((p, i) => {
+		dom.content(list,
+			rows.map((p, i) => {
 				const f = table.form(p, writable);
 				f.field('name', _('Parameter name'), { choices: ['', ...names], change: checkRows });
 				f.field('value', _('Value'), { change: checkRows });

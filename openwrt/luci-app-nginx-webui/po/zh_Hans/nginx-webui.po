@@ -650,3 +650,6 @@ msgstr "没有活动站点使用这份材料。"
 
 msgid "Choose an address or enter a host name and press Enter."
 msgstr "请选择地址，或输入主机名后按回车键确认。"
+
+msgid "Enter a valid IP address or DNS name."
+msgstr "请输入有效的 IP 地址或 DNS 名称。"

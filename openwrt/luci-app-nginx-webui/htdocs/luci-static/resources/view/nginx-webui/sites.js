@@ -1,5 +1,6 @@
 'use strict';
 'require view';
+'require dom';
 'require nginx-webui.editor as editor';
 'require nginx-webui.rpc as api';
 'require nginx-webui.table as table';
@@ -18,7 +19,7 @@ function pathFields(p, write, data, withPrefix) {
 		advanced = table.form(p, write);
 	if (withPrefix) f.field('prefix', _('Path prefix'), { pattern: '/[A-Za-z0-9_.~\\/\\-]*' });
 	f.field('scheme', _('Upstream protocol'), { choices: ['http', 'https'], change: () => advanced.sync() });
-	b.field('host', _('Upstream host'), { suggestions: addresses.upstreams(data), datatype: 'host', help: _('Choose an address or enter a host name and press Enter.') });
+	b.field('host', _('Upstream host'), addresses.upstreamField(data));
 	b.field('port', _('Upstream port'), { type: 'number', min: 1, max: 65535 });
 	advanced.field('verifyName', _('TLS verification name'), {
 		when: () => p.scheme === 'https',
@@ -133,7 +134,7 @@ function openSite(s, { creating, writable: write }, data, catalog, others) {
 		const p = root();
 		on.setValue(!!p);
 		rootFields = p ? pathFields(p, write, data, false) : null;
-		rootBox.replaceChildren(rootFields ? rootFields.node : E('p', {}, [_('Unmatched requests return 404.')]));
+		dom.content(rootBox, rootFields ? rootFields.node : E('p', {}, [_('Unmatched requests return 404.')]));
 		if (p) parked = null;
 	}
 	function toggleRoot() {
