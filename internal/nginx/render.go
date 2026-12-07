@@ -177,12 +177,16 @@ func renderConfigs(c model.Config, materials map[string]cert.Material, paths Lay
 		return nil, nil, errors.New("invalid nginx generation")
 	}
 	c = c.Canonical()
-	live, err := renderConfig(c, materials, paths, generation, nil)
+	owner := projectionOwner(c)
+	live, err := renderConfig(c, materials, paths, generation, nil, owner)
 	if err != nil || !check {
 		return live, nil, err
 	}
-	validation, err := renderConfig(c, materials, paths, generation, make(validationListeners))
-	return live, validation, err
+	validation, err := renderConfig(c, materials, paths, generation, make(validationListeners), owner)
+	if err != nil {
+		return nil, nil, err
+	}
+	return live, validation, nil
 }
 
 type listenerKey struct {
@@ -206,8 +210,8 @@ func (v validationListeners) address(ep model.Endpoint, protocol string) string 
 	return name
 }
 
-func renderConfig(c model.Config, materials map[string]cert.Material, paths Layout, generation string, listeners validationListeners) ([]byte, error) {
-	var b bytes.Buffer
+func renderConfig(c model.Config, materials map[string]cert.Material, paths Layout, generation string, listeners validationListeners, owner *model.DirectiveError) ([]byte, error) {
+	b := configBuffer{buf: new(bytes.Buffer), at: owner}
 	hasStream := false
 	for _, s := range c.Streams {
 		if s.Enabled {
@@ -233,7 +237,10 @@ func renderConfig(c model.Config, materials map[string]cert.Material, paths Layo
 	if hasStream {
 		writeStream(&b, c.Streams, listeners)
 	}
-	return b.Bytes(), nil
+	if b.err != nil {
+		return nil, b.err
+	}
+	return b.buf.Bytes(), nil
 }
 func socketAddress(ep model.Endpoint) string { return net.JoinHostPort(ep.Host, strconv.Itoa(ep.Port)) }
 func backendAddress(ep model.Endpoint) string {

@@ -26,6 +26,12 @@
   {
     "grammar": "@managed",
     "sample": "",
+    "names": ["fastcgi_cache_purge", "proxy_cache_purge", "scgi_cache_purge", "uwsgi_cache_purge"],
+    "reason": "Optional providers register the same names with content-handler semantics; a syntax check cannot establish ownership."
+  },
+  {
+    "grammar": "@managed",
+    "sample": "",
     "names": [
       "proxy_http_version",
       "proxy_ssl_name",
@@ -193,6 +199,7 @@
     "sample": "off",
     "names": [
       "access_log",
+      "auth_basic",
       "auth_jwt",
       "auth_oidc",
       "auth_request",
@@ -659,7 +666,6 @@
     "grammar": "text",
     "sample": "example",
     "names": [
-      "auth_basic",
       "otel_span_name",
       "proxy_set_body",
       "secure_link"
@@ -723,16 +729,12 @@
     "names": [
       "early_hints",
       "fastcgi_cache_bypass",
-      "fastcgi_cache_purge",
       "fastcgi_no_cache",
       "proxy_cache_bypass",
-      "proxy_cache_purge",
       "proxy_no_cache",
       "scgi_cache_bypass",
-      "scgi_cache_purge",
       "scgi_no_cache",
       "uwsgi_cache_bypass",
-      "uwsgi_cache_purge",
       "uwsgi_no_cache"
     ],
     "merge": "ordered"
@@ -1167,12 +1169,10 @@
     "merge": "ordered"
   },
   {
-    "grammar": "@jsVar",
-    "sample": "$nw_user_mode",
-    "names": [
-      "js_var"
-    ],
-    "merge": "keyed"
+    "grammar": "@managed",
+    "sample": "",
+    "names": ["js_var"],
+    "reason": "njs registers the variable default in HTTP-wide state, not an isolated business route."
   },
   {
     "grammar": "splitRegex",

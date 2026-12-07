@@ -38,6 +38,35 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+// Select the historical optional-module lines, independently of the current
+// renderer. A flag inside a quoted compiler argument is not a module switch.
+func legacyFixtureForBuild(conf, build string) string {
+	_, options, _ := strings.Cut(build, "\nconfigure arguments:")
+	parts := strings.Split(options, "'")
+	for i := 0; i < len(parts); i += 2 {
+		for _, flag := range strings.Fields(parts[i]) {
+			for _, mod := range []string{"fastcgi", "uwsgi", "scgi"} {
+				if flag == "--without-http_"+mod+"_module" {
+					conf = strings.Replace(conf, "  "+mod+"_temp_path /legacy-prefix/temp/"+mod+";\n", "", 1)
+				}
+			}
+		}
+	}
+	return conf
+}
+
+func TestRestoreLegacyFixtureBuildProfile(t *testing.T) {
+	data, err := os.ReadFile("testdata/legacy-options.conf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	conf := legacyFixtureForBuild(string(data), "\nconfigure arguments: --without-http_scgi_module --with-cc-opt='-O2 --without-http_fastcgi_module -g' --without-http_uwsgi_module\n")
+	if !strings.Contains(conf, "  fastcgi_temp_path ") || strings.Contains(conf, "  scgi_temp_path ") ||
+		strings.Contains(conf, "  uwsgi_temp_path ") || !strings.Contains(conf, "      proxy_buffering off;\n") {
+		t.Fatal("wrong historical profile or missing option bytes")
+	}
+}
+
 // The saved bytes were captured from the original five-option writer, not
 // produced by the renderer being tested. Only machine/instance values vary.
 func TestRestoreLegacyOptionGeneration(t *testing.T) {
@@ -68,9 +97,13 @@ func TestRestoreLegacyOptionGeneration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	build, err := exec.Command(nginxBin, "-V").CombinedOutput()
+	if err != nil {
+		t.Fatal(err)
+	}
 	saved := strings.NewReplacer("/legacy-prefix", r.e.layout.Prefix, "legacy-generation", status.ActiveGeneration,
 		"user nobody nogroup;", "user nobody "+r.e.layout.WorkerGroup+";", ":18080", ":"+strconv.Itoa(r.ep.Port),
-		":18081", ":"+strconv.Itoa(child.Backend.Port)).Replace(string(data))
+		":18081", ":"+strconv.Itoa(child.Backend.Port)).Replace(legacyFixtureForBuild(string(data), string(build)))
 	if err := atomicFile(filepath.Join(r.e.genDir(status.ActiveGeneration), "nginx.conf"), []byte(saved)); err != nil {
 		t.Fatal(err)
 	}

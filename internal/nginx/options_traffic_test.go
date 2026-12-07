@@ -67,6 +67,39 @@ func TestLocationHeaderTraffic(t *testing.T) {
 	}
 }
 
+func TestLocationVariableTraffic(t *testing.T) {
+	f := newFixture(t)
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, r.Header.Get("X-Long"))
+	}))
+	defer up.Close()
+	ep := f.reserve(t, false)
+	parent := model.PathRule{Prefix: "/", Scheme: "http", Backend: endpoint(up.Listener.Addr())}
+	child := parent
+	child.Prefix = "/override"
+	child.ExtraParams = []model.HTTPParam{
+		{Name: "set", Value: "$nw_user_mode changed"},
+		{Name: "if", Value: "($nw_user_mode = changed)", Children: []model.HTTPParam{{Name: "return", Value: "204"}}},
+		{Name: "set", Value: "$nw_user_mode final"},
+	}
+	f.cfg.Sites = []model.Site{{ID: "one", Enabled: true, Domains: []string{"one.test"}, Listen: ep, Paths: []model.PathRule{parent, child},
+		ExtraParams: []model.HTTPParam{
+			{Name: "set", Value: "$nw_user_mode base"},
+			{Name: "if", Value: "($nw_user_mode != base)", Children: []model.HTTPParam{{Name: "return", Value: "409"}}},
+			{Name: "proxy_set_header", Value: "X-Long " + strings.Repeat("$scheme", 580)},
+		}}}
+	f.start(t)
+	cl := f.client(ep, "")
+	status, body, _ := request(t, cl, "http://one.test/", "one.test")
+	if status != 200 || body != strings.Repeat("http", 580) {
+		t.Fatal("long checked complex value did not reach the origin", status)
+	}
+	status, _, _ = request(t, cl, "http://one.test/override", "one.test")
+	if status != 204 {
+		t.Fatal("ordered assignments did not run around the inherited and local conditions", status)
+	}
+}
+
 func TestLocationBlockTraffic(t *testing.T) {
 	f := newFixture(t)
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -80,26 +113,34 @@ func TestLocationBlockTraffic(t *testing.T) {
 	s.Redirect = &redirect
 	s.ExtraParams = []model.HTTPParam{
 		{Name: "add_header", Value: "X-Owner business always"},
-		{Name: "proxy_set_header", Value: "X-Scope business"},
+		{Name: "set", Value: "$nw_user_scope business"},
+		{Name: "proxy_set_header", Value: "X-Scope $nw_user_scope"},
 		{Name: "limit_except", Value: "GET", Children: []model.HTTPParam{{Name: "deny", Value: "all"}}},
+		{Name: "location", Value: "/app/nested/", Children: []model.HTTPParam{{Name: "add_header", Value: "X-Nested yes"}}},
+		{Name: "location", Value: "= /app/exact/"},
+	}
+	typed := site("two", front, path)
+	typed.ExtraParams = []model.HTTPParam{
 		{Name: "types", Children: []model.HTTPParam{{Name: "application/x-fixture", Value: "fixture"}}},
 		{Name: "location", Value: "= /app/type.fixture", Children: []model.HTTPParam{{Name: "return", Value: `200 "typed response"`}}},
 	}
-	f.cfg.Sites = []model.Site{s}
+	f.cfg.Sites = []model.Site{s, typed}
 	f.cfg.Streams = []model.Stream{{ID: "tcp", Enabled: true, Protocol: "tcp", Listen: stream, Backend: back, TimeoutSeconds: 2}}
 	f.start(t)
 	cl := f.client(front, "one.test")
-	status, body, h := request(t, cl, "https://one.test/app/type.fixture", "one.test")
-	if status != 200 || body != "typed response" || h.Get("Content-Type") != "application/x-fixture" || h.Get("X-Owner") != "business" {
+	status, body, h := request(t, f.client(front, "two.test"), "https://two.test/app/type.fixture", "two.test")
+	if status != 200 || body != "typed response" || h.Get("Content-Type") != "application/x-fixture" || h.Get("X-Owner") != "" {
 		t.Fatalf("typed child response: %d %q %v", status, body, h)
 	}
-	resp, err := cl.Post("https://one.test/app/", "text/plain", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != 403 {
-		t.Fatal("method restriction lost:", resp.StatusCode)
+	for _, uri := range []string{"/app/", "/app/nested/item", "/app/exact/"} {
+		resp, err := cl.Post("https://one.test"+uri, "text/plain", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != 403 {
+			t.Errorf("%s method restriction lost: %d", uri, resp.StatusCode)
+		}
 	}
 	for _, tc := range []struct {
 		client *http.Client
@@ -109,6 +150,9 @@ func TestLocationBlockTraffic(t *testing.T) {
 		owner  string
 	}{
 		{cl, "https://one.test/app/", 200, "origin:business", "business"},
+		{cl, "https://one.test/app/nested/item", 200, "origin:business", "business"},
+		{cl, "https://one.test/app/nested", 200, "origin:business", "business"},
+		{cl, "https://one.test/app/exact", 200, "origin:business", "business"},
 		{cl, "https://one.test/app", 404, "", ""},
 		{cl, "https://one.test/missing", 404, "", ""},
 		{f.client(redirect, ""), "http://one.test/app/", 308, "", ""},

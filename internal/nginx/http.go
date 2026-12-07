@@ -1,7 +1,6 @@
 package nginx
 
 import (
-	"bytes"
 	"fmt"
 	"slices"
 	"strconv"
@@ -12,7 +11,7 @@ import (
 	"luci-nginx-web-ui/internal/model"
 )
 
-func writeHTTP(b *bytes.Buffer, c model.Config, materials map[string]cert.Material, l Layout, generation string, sockets validationListeners) error {
+func writeHTTP(b *configBuffer, c model.Config, materials map[string]cert.Material, l Layout, generation string, sockets validationListeners) error {
 	b.WriteString("http {\n  server_tokens off;\n  server_names_hash_bucket_size 512;\n  map_hash_bucket_size 512;\n")
 	h := c.HTTP
 	for _, mod := range []struct {
@@ -102,18 +101,22 @@ func writeHTTP(b *bytes.Buffer, c model.Config, materials map[string]cert.Materi
 		}
 		// Preserve the old server-inherited tokens byte for byte. All other
 		// defaults belong only to the site's managed business locations.
-		var legacy, defaults []model.HTTPParam
-		for _, row := range s.ExtraParams {
-			if directive.IsLegacy(row.Name) {
-				legacy = append(legacy, row)
-			} else {
-				defaults = append(defaults, row)
-			}
-		}
-		if err := writeLocationParams(b, legacy, l); err != nil {
+		rules, err := compileRows(s.ExtraParams, directive.Location, model.DirectiveError{SiteIndex: siteIndex, PathIndex: -1}, l)
+		if err != nil {
 			return err
 		}
-		if err := writeLocations(b, siteIndex, s.Paths, defaults, l); err != nil {
+		var defaults []*rule
+		w := statementWriter{b: b}
+		for _, r := range rules {
+			if directive.IsLegacy(r.Name) {
+				b.WriteString("      ")
+				b.WriteString(r.line)
+				b.WriteString(";\n")
+			} else {
+				defaults = append(defaults, r)
+			}
+		}
+		if err := w.locations(siteIndex, s.Paths, defaults, l); err != nil {
 			return err
 		}
 		b.WriteString("  }\n")
@@ -136,62 +139,68 @@ func onOff(v bool) string {
 	return "off"
 }
 
-func writeLocations(b *bytes.Buffer, siteIndex int, paths []model.PathRule, defaults []model.HTTPParam, l Layout) error {
-	if len(defaults) != 0 {
-		// The live and check passes share the canonical model.
-		paths = slices.Clone(paths)
-		for i := range paths {
-			rows, err := effectiveLocationParams(defaults, paths[i].ExtraParams)
-			if err != nil {
-				if pos, ok := err.(*model.DirectiveError); ok {
-					pos.SiteIndex, pos.PathIndex = siteIndex, i
-				}
-				return err
-			}
-			paths[i].ExtraParams = rows
+type scopedPath struct {
+	*model.PathRule
+	local []*rule
+}
+
+func (w statementWriter) locations(siteIndex int, paths []model.PathRule, defaults []*rule, l Layout) error {
+	ordered := make([]scopedPath, len(paths))
+	for i := range paths {
+		local, err := compileRows(paths[i].ExtraParams, directive.Location, model.DirectiveError{SiteIndex: siteIndex, PathIndex: i}, l)
+		if err != nil {
+			return err
 		}
+		ordered[i] = scopedPath{&paths[i], local}
 	}
-	// Canonical gave us a detached slice. Lexical order makes each parent
-	// precede all its children and places unrelated prefixes outside its run.
-	slices.SortFunc(paths, func(a, b model.PathRule) int { return strings.Compare(a.Prefix, b.Prefix) })
+	// Keep only original rows across iterations, not one expanded copy
+	// of all site defaults for every path before checking the output budget.
+	slices.SortFunc(ordered, func(a, b scopedPath) int { return strings.Compare(a.Prefix, b.Prefix) })
 	var parents []int
-	for i, p := range paths {
-		for len(parents) > 0 && !strings.HasPrefix(p.Prefix, paths[parents[len(parents)-1]].Prefix) {
+	for i, p := range ordered {
+		if w.b.err != nil {
+			return w.b.err
+		}
+		for len(parents) > 0 && !strings.HasPrefix(p.Prefix, ordered[parents[len(parents)-1]].Prefix) {
 			parents = parents[:len(parents)-1]
 		}
 		if bare, ok := strings.CutSuffix(p.Prefix, "/"); ok && bare != "" {
 			// Nginx otherwise issues a synthetic 301 for a proxy location
 			// ending in '/'. The model instead routes the original URI.
 			if len(parents) == 0 {
-				fmt.Fprintf(b, "    location = %s { return 404; }\n", bare)
-			} else if parent := paths[parents[len(parents)-1]]; parent.Prefix != bare {
-				if err := writeLocation(b, "=", bare, parent, l); err != nil {
+				fmt.Fprintf(w.b, "    location = %s { return 404; }\n", bare)
+			} else if parent := ordered[parents[len(parents)-1]]; parent.Prefix != bare {
+				if err := w.location("=", bare, parent, defaults); err != nil {
 					return err
 				}
 			}
 		}
-		if err := writeLocation(b, "^~", p.Prefix, p, l); err != nil {
+		if err := w.location("^~", p.Prefix, p, defaults); err != nil {
 			return err
 		}
 		parents = append(parents, i)
 	}
-	if len(paths) == 0 || paths[0].Prefix != "/" {
-		b.WriteString("    location / { return 404; }\n")
+	if len(ordered) == 0 || ordered[0].Prefix != "/" {
+		w.b.WriteString("    location / { return 404; }\n")
 	}
 	return nil
 }
 
-func writeLocation(b *bytes.Buffer, modifier, prefix string, p model.PathRule, l Layout) error {
-	fmt.Fprintf(b, "    location %s %s {\n", modifier, prefix)
-	w := statementWriter{b: b, layout: l, route: &p}
-	if err := w.proxyBody(p.ExtraParams, modifier == "=", "      "); err != nil {
+func (w statementWriter) location(modifier, prefix string, p scopedPath, defaults []*rule) error {
+	rows, err := mergeRules(defaults, p.local)
+	if err != nil {
 		return err
 	}
-	b.WriteString("    }\n")
-	return nil
+	fmt.Fprintf(w.b, "    location %s %s {\n", modifier, prefix)
+	w.route = p.PathRule
+	if err := w.proxyBody(rows, modifier == "=", "      "); err != nil {
+		return err
+	}
+	w.b.WriteString("    }\n")
+	return w.b.err
 }
 
-func writeManagedProxy(b *bytes.Buffer, p model.PathRule, indent string) {
+func writeManagedProxy(b *configBuffer, p model.PathRule, indent string) {
 	host := p.HostMode
 	if host == "" {
 		host = "$host"

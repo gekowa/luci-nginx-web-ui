@@ -264,23 +264,21 @@ func (s *Statement) special(rule, raw string) error {
 			s.Key = s.Name + ":exact:" + last.Text
 		}
 		return nil
-	case "@set", "@jsVar":
-		if len(a) != 2 && !(rule == "@jsVar" && len(a) == 1) {
+	case "@set":
+		if len(a) != 2 {
 			return InvalidArguments
 		}
 		if !strings.HasPrefix(a[0].Text, "$") || !userVariable(a[0].Text[1:]) {
 			return ManagedConflict
 		}
-		if err := production("variable text?", a); err != nil {
+		if err := production("variable text", a); err != nil {
 			return err
 		}
 		// Derived variables may use built-ins, not other derived values: do not
 		// create recursive or exponentially expanding request-time substitutions.
-		if len(a) == 2 {
-			for _, part := range a[1].Parts {
-				if part.Variable && userVariable(part.Text) {
-					return RestrictedResource
-				}
+		for _, part := range a[1].Parts {
+			if part.Variable && userVariable(part.Text) {
+				return RestrictedResource
 			}
 		}
 		s.Key = s.Name + ":" + a[0].Text

@@ -1,7 +1,9 @@
 package nginx
 
 import (
+	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -71,6 +73,98 @@ func TestLocationMergedTypeConflict(t *testing.T) {
 	if len(live) != 0 || len(check) != 0 || !errors.As(err, &pos) || pos.Code != directive.ManagedConflict ||
 		pos.SiteIndex != 0 || pos.PathIndex != 1 || len(pos.RowPath) != 2 || pos.RowPath[0] != 0 || pos.RowPath[1] != 1 {
 		t.Fatal("overlapping site and path MIME tables did not identify the conflicting entry", err)
+	}
+}
+
+func TestLocationProjectionBounds(t *testing.T) {
+	c := model.DefaultConfig()
+	s := model.Site{ID: "one", Domains: []string{"app.test"}, Listen: model.Endpoint{Host: "127.0.0.1", Port: 8080}, Enabled: true}
+	for i := 0; i < 40; i++ {
+		s.Paths = append(s.Paths, model.PathRule{Prefix: fmt.Sprintf("/p%d/", i), Scheme: "http", Backend: s.Listen})
+		s.ExtraParams = append(s.ExtraParams, model.HTTPParam{Name: "proxy_set_header", Value: fmt.Sprintf("X-%d %s", i, strings.Repeat("a", 2048))})
+	}
+	c.Sites = []model.Site{s}
+	_, _, err := RenderCandidate(c, nil, NewLayout("/var/run/nginx-webui"), "g1")
+	var pos *model.DirectiveError
+	if !errors.As(err, &pos) || pos.SiteIndex != 0 || pos.Code != directive.InvalidBlock {
+		t.Fatalf("unbounded projection: %v", err)
+	}
+}
+
+func TestLocationTokenBounds(t *testing.T) {
+	c := model.DefaultConfig()
+	s := model.Site{ID: "one", Domains: []string{"app.test"}, Listen: model.Endpoint{Host: "127.0.0.1", Port: 8080}, Enabled: true}
+	s.Paths = []model.PathRule{{Prefix: "/", Scheme: "http", Backend: s.Listen}}
+	s.ExtraParams = []model.HTTPParam{{Name: "proxy_set_header", Value: "X-Variable " + strings.Repeat("$host", 810)}}
+	c.Sites = []model.Site{s}
+	b, err := Render(c, nil, NewLayout("/var/run/nginx-webui"), "g1")
+	if err != nil || !strings.Contains(string(b), strings.Repeat("$host", 810)) {
+		t.Fatal("representable variable token expanded past lexer limit", err)
+	}
+	c.Sites[0].Paths[0].ExtraParams = []model.HTTPParam{{Name: "if", Value: "($scheme)", Children: []model.HTTPParam{{Name: "add_header", Value: "X-Ok ok"}}},
+		{Name: "location", Value: "/nested", Children: []model.HTTPParam{{Name: "proxy_set_body", Value: strings.Repeat("a", 4096)}}}}
+	_, _, err = RenderCandidate(c, nil, NewLayout("/var/run/nginx-webui"), "g1")
+	var pos *model.DirectiveError
+	if !errors.As(err, &pos) || pos.Code != directive.InvalidArguments || pos.PathIndex != 0 || len(pos.RowPath) != 2 || pos.RowPath[0] != 1 || pos.RowPath[1] != 0 {
+		t.Fatalf("missing oversized token location: %v", err)
+	}
+}
+
+func TestLocationExclusiveModes(t *testing.T) {
+	site := []model.HTTPParam{{Name: "image_filter", Value: "rotate 90"}, {Name: "image_filter", Value: "resize 10 20"}}
+	for _, tc := range []struct {
+		parent, local []model.HTTPParam
+		want          string
+	}{
+		{site, []model.HTTPParam{{Name: "image_filter", Value: "crop 30 40"}}, "      image_filter rotate 90;\n      image_filter crop 30 40;\n"},
+		{site, []model.HTTPParam{{Name: "image_filter", Value: "off"}}, "      image_filter off;\n"},
+		{[]model.HTTPParam{{Name: "image_filter", Value: "off"}}, site, "      image_filter rotate 90;\n      image_filter resize 10 20;\n"},
+	} {
+		rows, err := effectiveLocationParams(tc.parent, tc.local)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var b bytes.Buffer
+		if err := writeLocationParams(&b, rows, NewLayout("/var/run/nginx-webui")); err != nil || b.String() != tc.want {
+			t.Fatalf("mode merge: %q, %v", b.String(), err)
+		}
+	}
+}
+
+func TestLocationUnavailableOwners(t *testing.T) {
+	c := model.DefaultConfig()
+	s := model.Site{ID: "one", Domains: []string{"app.test"}, Listen: model.Endpoint{Host: "127.0.0.1", Port: 8080}, Enabled: true}
+	s.Paths = []model.PathRule{{Prefix: "/", Scheme: "http", Backend: s.Listen}}
+	c.Sites = []model.Site{s}
+	for _, tc := range []struct {
+		name, value string
+		code        directive.Code
+	}{
+		{"auth_basic", "members", directive.RestrictedResource}, {"js_var", "$nw_user_test", directive.ManagedConflict},
+		{"proxy_cache_purge", "1", directive.ManagedConflict}, {"fastcgi_cache_purge", "1", directive.ManagedConflict},
+		{"uwsgi_cache_purge", "1", directive.ManagedConflict}, {"scgi_cache_purge", "1", directive.ManagedConflict},
+	} {
+		c.Sites[0].Paths[0].ExtraParams = []model.HTTPParam{{Name: tc.name, Value: tc.value}}
+		_, _, err := RenderCandidate(c, nil, NewLayout("/var/run/nginx-webui"), "g1")
+		var pos *model.DirectiveError
+		if !errors.As(err, &pos) || pos.Code != tc.code || pos.SiteIndex != 0 || pos.PathIndex != 0 || len(pos.RowPath) != 1 || pos.RowPath[0] != 0 {
+			t.Errorf("%s: %v", tc.name, err)
+		}
+	}
+}
+
+func TestLocationMethodPhaseConflict(t *testing.T) {
+	c := model.DefaultConfig()
+	s := model.Site{ID: "one", Domains: []string{"app.test"}, Listen: model.Endpoint{Host: "127.0.0.1", Port: 8080}, Enabled: true}
+	s.ExtraParams = []model.HTTPParam{{Name: "limit_except", Value: "GET", Children: []model.HTTPParam{{Name: "deny", Value: "all"}}}}
+	s.Paths = []model.PathRule{{Prefix: "/", Scheme: "http", Backend: s.Listen, ExtraParams: []model.HTTPParam{
+		{Name: "location", Value: "/child", Children: []model.HTTPParam{{Name: "if", Value: "($scheme)", Children: []model.HTTPParam{{Name: "return", Value: "200 ok"}}}}},
+	}}}
+	c.Sites = []model.Site{s}
+	_, _, err := RenderCandidate(c, nil, NewLayout("/var/run/nginx-webui"), "g1")
+	var pos *model.DirectiveError
+	if !errors.As(err, &pos) || pos.Code != directive.ManagedConflict || pos.PathIndex != 0 || len(pos.RowPath) != 3 || pos.RowPath[0] != 0 || pos.RowPath[1] != 0 || pos.RowPath[2] != 0 {
+		t.Fatal("rewrite response precedes the inherited method gate", err)
 	}
 }
 

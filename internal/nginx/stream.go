@@ -1,15 +1,17 @@
 package nginx
 
 import (
-	"bytes"
 	"fmt"
 
 	"luci-nginx-web-ui/internal/model"
 )
 
-func writeStream(b *bytes.Buffer, streams []model.Stream, sockets validationListeners) {
+func writeStream(b *configBuffer, streams []model.Stream, sockets validationListeners) {
 	b.WriteString("stream {\n  access_log off;\n")
 	for _, s := range streams {
+		if b.err != nil {
+			return
+		}
 		if !s.Enabled {
 			continue
 		}
