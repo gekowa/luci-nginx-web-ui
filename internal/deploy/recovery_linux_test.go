@@ -7,6 +7,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -34,6 +36,64 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	}
 	os.Exit(m.Run())
+}
+
+// The saved bytes were captured from the original five-option writer, not
+// produced by the renderer being tested. Only machine/instance values vary.
+func TestRestoreLegacyOptionGeneration(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	s := &r.cfg.Sites[0]
+	s.ExtraParams = []model.HTTPParam{
+		{Name: "proxy_send_timeout", Value: "5s"}, {Name: "client_max_body_size", Value: "4M"},
+		{Name: "proxy_buffering", Value: "off"}, {Name: "proxy_connect_timeout", Value: "1m"}, {Name: "proxy_read_timeout", Value: "9s"},
+	}
+	child := s.Paths[0]
+	child.Prefix = "/child/"
+	s.Paths[0].ExtraParams = []model.HTTPParam{{Name: "proxy_read_timeout", Value: "2m"}}
+	s.Paths = append(s.Paths, child)
+	rev := r.save(t, 0)
+	if err := r.e.Apply(ctx, rev); err != nil {
+		t.Fatal(err)
+	}
+	status, err := r.e.Status()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.e.service.stop(ctx); err != nil {
+		t.Fatal(err)
+	}
+	waitStopped(t, r.e)
+	data, err := os.ReadFile("testdata/legacy-options.conf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := strings.NewReplacer("/legacy-prefix", r.e.layout.Prefix, "legacy-generation", status.ActiveGeneration,
+		"user nobody nogroup;", "user nobody "+r.e.layout.WorkerGroup+";", ":18080", ":"+strconv.Itoa(r.ep.Port),
+		":18081", ":"+strconv.Itoa(child.Backend.Port)).Replace(string(data))
+	if err := atomicFile(filepath.Join(r.e.genDir(status.ActiveGeneration), "nginx.conf"), []byte(saved)); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.e.Restore(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r.response(t)
+
+	// A newer generation that cannot be published must roll back to these
+	// same historical bytes, not simply select a newly rendered generation.
+	r.cfg.Sites = nil
+	persist := r.e.persist
+	r.e.persist = func(string, any) error { return syscall.ENOSPC }
+	err = r.e.Apply(ctx, r.save(t, rev))
+	r.e.persist = persist
+	if err == nil {
+		t.Fatal("published a generation after failed persistence")
+	}
+	after, err := r.e.Status()
+	if err != nil || after.ActiveGeneration != status.ActiveGeneration || !after.Running {
+		t.Fatalf("lost historical generation: %v %v", after, err)
+	}
+	r.response(t)
 }
 func TestRestartPreservesIntent(t *testing.T) {
 	r := newRig(t)

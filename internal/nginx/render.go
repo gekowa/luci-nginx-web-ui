@@ -16,7 +16,6 @@ import (
 	"strings"
 
 	"luci-nginx-web-ui/internal/cert"
-	"luci-nginx-web-ui/internal/directive"
 	"luci-nginx-web-ui/internal/model"
 )
 
@@ -171,25 +170,6 @@ func renderConfigs(c model.Config, materials map[string]cert.Material, paths Lay
 	if err := model.Validate(c); err != nil {
 		return nil, nil, err
 	}
-	// The single-token writer can only emit the original generation format.
-	legacy := func(rows []model.HTTPParam) bool {
-		for _, p := range rows {
-			if !directive.IsLegacy(p.Name) || p.Children != nil {
-				return false
-			}
-		}
-		return true
-	}
-	for _, s := range c.Sites {
-		if !legacy(s.ExtraParams) {
-			return nil, nil, errors.New("typed statement renderer required")
-		}
-		for _, p := range s.Paths {
-			if !legacy(p.ExtraParams) {
-				return nil, nil, errors.New("typed statement renderer required")
-			}
-		}
-	}
 	if err := paths.validate(); err != nil {
 		return nil, nil, err
 	}
@@ -244,6 +224,7 @@ func renderConfig(c model.Config, materials map[string]cert.Material, paths Layo
 	lock := paths.Prefix + "/control/nginx.lock"
 	if listeners != nil {
 		paths.PID, paths.ProbeSocket, paths.LogSocket, lock = "nginx.pid", "probe", "log", "nginx.lock"
+		paths.TempDir = "."
 	}
 	fmt.Fprintf(&b, "user nobody %s;\nworker_processes %s;\npid %s;\nlock_file %s;\nerror_log syslog:server=unix:%s,tag=nwerror,nohostname %s;\nevents { worker_connections %d; }\n", paths.WorkerGroup, c.Basic.WorkerProcesses, paths.PID, lock, paths.LogSocket, c.Basic.ErrorLogLevel, c.Basic.WorkerConnections)
 	if err := writeHTTP(&b, c, materials, paths, generation, listeners); err != nil {

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"luci-nginx-web-ui/internal/cert"
+	"luci-nginx-web-ui/internal/directive"
 	"luci-nginx-web-ui/internal/model"
 )
 
@@ -81,7 +82,7 @@ func writeHTTP(b *bytes.Buffer, c model.Config, materials map[string]cert.Materi
 		}
 		b.WriteString(";\n    server_name '';\n    return 421;\n  }\n")
 	}
-	for _, s := range c.Sites {
+	for siteIndex, s := range c.Sites {
 		if !s.Enabled {
 			continue
 		}
@@ -99,8 +100,22 @@ func writeHTTP(b *bytes.Buffer, c model.Config, materials map[string]cert.Materi
 			}
 			fmt.Fprintf(b, "    ssl_certificate %s;\n    ssl_certificate_key %s;\n    if ($nw_sni != $host) { return 421; }\n", m.ChainPath, m.KeyPath)
 		}
-		writeParams(b, s.ExtraParams)
-		writeLocations(b, s.Paths)
+		// Preserve the old server-inherited tokens byte for byte. All other
+		// defaults belong only to the site's managed business locations.
+		var legacy, defaults []model.HTTPParam
+		for _, row := range s.ExtraParams {
+			if directive.IsLegacy(row.Name) {
+				legacy = append(legacy, row)
+			} else {
+				defaults = append(defaults, row)
+			}
+		}
+		if err := writeLocationParams(b, legacy, l); err != nil {
+			return err
+		}
+		if err := writeLocations(b, siteIndex, s.Paths, defaults, l); err != nil {
+			return err
+		}
 		b.WriteString("  }\n")
 		if s.Redirect != nil {
 			defaultHost(*s.Redirect, false)
@@ -121,7 +136,21 @@ func onOff(v bool) string {
 	return "off"
 }
 
-func writeLocations(b *bytes.Buffer, paths []model.PathRule) {
+func writeLocations(b *bytes.Buffer, siteIndex int, paths []model.PathRule, defaults []model.HTTPParam, l Layout) error {
+	if len(defaults) != 0 {
+		// The live and check passes share the canonical model.
+		paths = slices.Clone(paths)
+		for i := range paths {
+			rows, err := effectiveLocationParams(defaults, paths[i].ExtraParams)
+			if err != nil {
+				if pos, ok := err.(*model.DirectiveError); ok {
+					pos.SiteIndex, pos.PathIndex = siteIndex, i
+				}
+				return err
+			}
+			paths[i].ExtraParams = rows
+		}
+	}
 	// Canonical gave us a detached slice. Lexical order makes each parent
 	// precede all its children and places unrelated prefixes outside its run.
 	slices.SortFunc(paths, func(a, b model.PathRule) int { return strings.Compare(a.Prefix, b.Prefix) })
@@ -136,59 +165,64 @@ func writeLocations(b *bytes.Buffer, paths []model.PathRule) {
 			if len(parents) == 0 {
 				fmt.Fprintf(b, "    location = %s { return 404; }\n", bare)
 			} else if parent := paths[parents[len(parents)-1]]; parent.Prefix != bare {
-				writeLocation(b, "=", bare, parent)
+				if err := writeLocation(b, "=", bare, parent, l); err != nil {
+					return err
+				}
 			}
 		}
-		writeLocation(b, "^~", p.Prefix, p)
+		if err := writeLocation(b, "^~", p.Prefix, p, l); err != nil {
+			return err
+		}
 		parents = append(parents, i)
 	}
 	if len(paths) == 0 || paths[0].Prefix != "/" {
 		b.WriteString("    location / { return 404; }\n")
 	}
+	return nil
 }
 
-func writeParams(b *bytes.Buffer, params []model.HTTPParam) {
-	for _, p := range params {
-		fmt.Fprintf(b, "      %s %s;\n", p.Name, p.Value)
+func writeLocation(b *bytes.Buffer, modifier, prefix string, p model.PathRule, l Layout) error {
+	fmt.Fprintf(b, "    location %s %s {\n", modifier, prefix)
+	w := statementWriter{b: b, layout: l, route: &p}
+	if err := w.proxyBody(p.ExtraParams, modifier == "=", "      "); err != nil {
+		return err
 	}
+	b.WriteString("    }\n")
+	return nil
 }
 
-func writeLocation(b *bytes.Buffer, modifier, prefix string, p model.PathRule) {
-	fmt.Fprintf(b, "    location %s %s {\n      proxy_pass %s://%s;\n", modifier, prefix, p.Scheme, backendAddress(p.Backend))
-	writeParams(b, p.ExtraParams)
+func writeManagedProxy(b *bytes.Buffer, p model.PathRule, indent string) {
 	host := p.HostMode
 	if host == "" {
 		host = "$host"
 	}
-	fmt.Fprintf(b, "      proxy_http_version 1.1;\n      proxy_set_header Host %s;", host)
-	b.WriteString(`
-      proxy_set_header Forwarded '';
-      proxy_set_header X-Real-IP $remote_addr;
-      proxy_set_header X-Forwarded-For $remote_addr;
-      proxy_set_header X-Forwarded-Host $host;
-      proxy_set_header X-Forwarded-Port $server_port;
-      proxy_set_header X-Forwarded-Proto $scheme;
-      proxy_set_header X-Forwarded-Server '';
-      proxy_set_header X-Forwarded-Ssl '';
-      proxy_set_header X-Forwarded-Client-Cert '';
-      proxy_set_header X-Forwarded-User '';
-      proxy_set_header X-Forwarded-Groups '';
-      proxy_set_header X-Forwarded-Email '';
-      proxy_set_header X-Forwarded-Preferred-Username '';
-      proxy_set_header True-Client-IP '';
-      proxy_set_header CF-Connecting-IP '';
-`)
+	fmt.Fprintf(b, "%sproxy_http_version 1.1;\n%sproxy_set_header Host %s;\n", indent, indent, host)
+	header := func(args string) {
+		b.WriteString(indent)
+		b.WriteString("proxy_set_header ")
+		b.WriteString(args)
+		b.WriteString(";\n")
+	}
+	for _, args := range [...]string{
+		"Forwarded ''", "X-Real-IP $remote_addr", "X-Forwarded-For $remote_addr", "X-Forwarded-Host $host",
+		"X-Forwarded-Port $server_port", "X-Forwarded-Proto $scheme", "X-Forwarded-Server ''", "X-Forwarded-Ssl ''",
+		"X-Forwarded-Client-Cert ''", "X-Forwarded-User ''", "X-Forwarded-Groups ''", "X-Forwarded-Email ''",
+		"X-Forwarded-Preferred-Username ''", "True-Client-IP ''", "CF-Connecting-IP ''",
+	} {
+		header(args)
+	}
 	if p.WebSocket {
-		b.WriteString("      proxy_set_header Upgrade $http_upgrade;\n      proxy_set_header Connection $nw_connection;\n")
+		header("Upgrade $http_upgrade")
+		header("Connection $nw_connection")
 	} else {
-		b.WriteString("      proxy_set_header Upgrade '';\n      proxy_set_header Connection '';\n")
+		header("Upgrade ''")
+		header("Connection ''")
 	}
 	if p.Scheme == "https" {
 		name := p.VerifyName
 		if name == "" {
 			name = p.Backend.Host
 		}
-		fmt.Fprintf(b, "      proxy_ssl_name %s;\n", name)
+		fmt.Fprintf(b, "%sproxy_ssl_name %s;\n", indent, name)
 	}
-	b.WriteString("    }\n")
 }

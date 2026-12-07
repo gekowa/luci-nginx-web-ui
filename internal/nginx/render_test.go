@@ -1,26 +1,76 @@
 package nginx
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"luci-nginx-web-ui/internal/cert"
+	"luci-nginx-web-ui/internal/directive"
 	"luci-nginx-web-ui/internal/model"
 )
 
-func TestTypedStatementsCannotEnterLegacyWriter(t *testing.T) {
+func TestLocationRuleOrder(t *testing.T) {
 	c := model.DefaultConfig()
-	s := model.Site{ID: "one", Domains: []string{"app.test"}, Listen: model.Endpoint{Host: "127.0.0.1", Port: 8080}, Enabled: true}
-	s.ExtraParams = []model.HTTPParam{{Name: "proxy_set_header", Value: `X-Scheme "literal; text"`}}
-	c.Sites = []model.Site{s}
-	if err := model.Validate(c); err != nil {
+	ep := model.Endpoint{Host: "127.0.0.1", Port: 8081}
+	path := model.PathRule{Prefix: "/only/", Scheme: "http", Backend: ep, ExtraParams: []model.HTTPParam{
+		{Name: "deny", Value: "all"}, {Name: "proxy_cookie_domain", Value: "off"},
+	}}
+	c.Sites = []model.Site{{ID: "one", Domains: []string{"app.test"}, Listen: model.Endpoint{Host: "127.0.0.1", Port: 8080}, Enabled: true,
+		Paths: []model.PathRule{path}, ExtraParams: []model.HTTPParam{
+			{Name: "allow", Value: "127.0.0.1"}, {Name: "deny", Value: "192.0.2.1"}, {Name: "allow", Value: "192.0.2.2"},
+			{Name: "proxy_cookie_domain", Value: "example.org example.test"},
+			{Name: "grpc_ssl_trusted_certificate", Value: "@system-ca"},
+		}}}
+	layout := NewLayout("/var/run/nginx-webui")
+	live, check, err := RenderCandidate(c, nil, layout, "g1")
+	if err != nil {
 		t.Fatal(err)
 	}
+	for _, data := range [][]byte{live, check} {
+		conf := string(data)
+		start := strings.Index(conf, "location ^~ /only/ {")
+		last := start
+		for _, line := range []string{"allow 127.0.0.1;", "deny 192.0.2.1;", "allow 192.0.2.2;", "grpc_ssl_trusted_certificate " + layout.TrustedCA + ";", "deny all;", "proxy_cookie_domain off;"} {
+			i := strings.Index(conf, line)
+			if i <= last || strings.Count(conf, line) != 1 {
+				t.Fatalf("misplaced or duplicated %q", line)
+			}
+			last = i
+		}
+		if strings.Contains(conf, "example.org") || strings.Contains(conf, "@system-ca") {
+			t.Fatal("unmerged rule or unresolved resource")
+		}
+	}
+	if strings.Contains(string(check), layout.Prefix) {
+		t.Fatal("check twin uses live output paths")
+	}
+	c.Sites[0].Paths[0].ExtraParams = []model.HTTPParam{{Name: "proxy_set_header", Value: "Host example.test"}}
+	_, _, err = RenderCandidate(c, nil, layout, "g1")
+	var pos *model.DirectiveError
+	if !errors.As(err, &pos) || pos.Code != directive.ManagedConflict || pos.SiteIndex != 0 || pos.PathIndex != 0 || len(pos.RowPath) != 1 || pos.RowPath[0] != 0 {
+		t.Fatal("missing managed-field error location", err)
+	}
+}
+
+func TestLocationMergedTypeConflict(t *testing.T) {
+	c := model.DefaultConfig()
+	s := model.Site{ID: "one", Domains: []string{"app.test"}, Listen: model.Endpoint{Host: "127.0.0.1", Port: 8080}, Enabled: true}
+	s.ExtraParams = []model.HTTPParam{{Name: "types", Children: []model.HTTPParam{{Name: "text/plain", Value: "txt"}}}}
+	s.Paths = []model.PathRule{
+		{Prefix: "/z", Scheme: "http", Backend: s.Listen},
+		{Prefix: "/", Scheme: "http", Backend: s.Listen, ExtraParams: []model.HTTPParam{{Name: "types", Children: []model.HTTPParam{
+			{Name: "image/jpeg", Value: "jpg"}, {Name: "text/html", Value: "Txt"},
+		}}}},
+	}
+	c.Sites = []model.Site{s}
 	live, check, err := RenderCandidate(c, nil, NewLayout("/var/run/nginx-webui"), "g1")
-	if err == nil || len(live) != 0 || len(check) != 0 {
-		t.Fatal("untyped writer used for new form")
+	var pos *model.DirectiveError
+	if len(live) != 0 || len(check) != 0 || !errors.As(err, &pos) || pos.Code != directive.ManagedConflict ||
+		pos.SiteIndex != 0 || pos.PathIndex != 1 || len(pos.RowPath) != 2 || pos.RowPath[0] != 0 || pos.RowPath[1] != 1 {
+		t.Fatal("overlapping site and path MIME tables did not identify the conflicting entry", err)
 	}
 }
 

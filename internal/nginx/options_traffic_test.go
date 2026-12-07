@@ -3,6 +3,7 @@ package nginx
 import (
 	"crypto/sha256"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -10,6 +11,115 @@ import (
 
 	"luci-nginx-web-ui/internal/model"
 )
+
+func TestLocationHeaderTraffic(t *testing.T) {
+	f := newFixture(t)
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, "%s|%s|%s|%s|%s|%s|%s", r.Host, r.Header.Get("X-Scheme"), r.Header.Get("X-Text"),
+			r.Header.Get("X-Forwarded-Proto"), r.Header.Get("X-Forwarded-For"), r.Header.Get("Upgrade"), r.Header.Get("Connection"))
+	}))
+	defer up.Close()
+	front := f.reserve(t, false)
+	root := model.PathRule{Prefix: "/", Scheme: "http", Backend: endpoint(up.Listener.Addr())}
+	child := root
+	child.Prefix, child.WebSocket, child.HostMode = "/child/", true, "$http_host"
+	child.ExtraParams = []model.HTTPParam{{Name: "proxy_set_header", Value: "x-scheme http"}}
+	other := root
+	root.ExtraParams = []model.HTTPParam{{Name: "location", Value: "= /inside", Children: []model.HTTPParam{
+		{Name: "proxy_set_header", Value: "X-Text nested"},
+	}}, {Name: "if", Value: `($request_method = POST)`, Children: []model.HTTPParam{{Name: "return", Value: `403 "not allowed"`}}}}
+	f.cfg.Sites = []model.Site{
+		{ID: "one", Enabled: true, Domains: []string{"one.test"}, Listen: front, Paths: []model.PathRule{child, root},
+			ExtraParams: []model.HTTPParam{{Name: "proxy_set_header", Value: "X-Scheme https"}, {Name: "proxy_set_header", Value: `X-Text "a; # ${scheme}Suffix \"ok\""`}}},
+		{ID: "two", Enabled: true, Domains: []string{"two.test"}, Listen: front, Paths: []model.PathRule{other}},
+	}
+	f.start(t)
+	cl := f.client(front, "")
+	for _, tc := range []struct {
+		method, host, path, want string
+		code                     int
+	}{
+		{"GET", "one.test", "/", `one.test|https|a; # httpSuffix "ok"|http|127.0.0.1||`, 200},
+		{"GET", "one.test", "/child", `one.test|https|a; # httpSuffix "ok"|http|127.0.0.1||`, 200},
+		{"POST", "one.test", "/child", "not allowed", 403},
+		{"GET", "one.test", "/child/", `one.test:9999|http|a; # httpSuffix "ok"|http|127.0.0.1|websocket|upgrade`, 200},
+		{"GET", "one.test", "/inside", `one.test|https|nested|http|127.0.0.1||`, 200},
+		{"GET", "two.test", "/", `two.test|||http|127.0.0.1||`, 200},
+	} {
+		req, err := http.NewRequest(tc.method, "http://"+tc.host+tc.path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Host = tc.host + ":9999"
+		req.Header.Set("X-Forwarded-Proto", "spoof")
+		req.Header.Set("X-Forwarded-For", "spoof")
+		req.Header.Set("Upgrade", "websocket")
+		req.Header.Set("Connection", "upgrade")
+		resp, err := cl.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil || resp.StatusCode != tc.code || string(data) != tc.want {
+			t.Errorf("%s %s%s: %d %q (%v), want %d %q", tc.method, tc.host, tc.path, resp.StatusCode, data, err, tc.code, tc.want)
+		}
+	}
+}
+
+func TestLocationBlockTraffic(t *testing.T) {
+	f := newFixture(t)
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "origin:"+r.Header.Get("X-Scope"))
+	}))
+	defer up.Close()
+	back := endpoint(up.Listener.Addr())
+	front, redirect, stream := f.reserve(t, false), f.reserve(t, false), f.reserve(t, false)
+	path := model.PathRule{Prefix: "/app/", Scheme: "http", Backend: back}
+	s := site("one", front, path)
+	s.Redirect = &redirect
+	s.ExtraParams = []model.HTTPParam{
+		{Name: "add_header", Value: "X-Owner business always"},
+		{Name: "proxy_set_header", Value: "X-Scope business"},
+		{Name: "limit_except", Value: "GET", Children: []model.HTTPParam{{Name: "deny", Value: "all"}}},
+		{Name: "types", Children: []model.HTTPParam{{Name: "application/x-fixture", Value: "fixture"}}},
+		{Name: "location", Value: "= /app/type.fixture", Children: []model.HTTPParam{{Name: "return", Value: `200 "typed response"`}}},
+	}
+	f.cfg.Sites = []model.Site{s}
+	f.cfg.Streams = []model.Stream{{ID: "tcp", Enabled: true, Protocol: "tcp", Listen: stream, Backend: back, TimeoutSeconds: 2}}
+	f.start(t)
+	cl := f.client(front, "one.test")
+	status, body, h := request(t, cl, "https://one.test/app/type.fixture", "one.test")
+	if status != 200 || body != "typed response" || h.Get("Content-Type") != "application/x-fixture" || h.Get("X-Owner") != "business" {
+		t.Fatalf("typed child response: %d %q %v", status, body, h)
+	}
+	resp, err := cl.Post("https://one.test/app/", "text/plain", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 403 {
+		t.Fatal("method restriction lost:", resp.StatusCode)
+	}
+	for _, tc := range []struct {
+		client *http.Client
+		url    string
+		status int
+		body   string
+		owner  string
+	}{
+		{cl, "https://one.test/app/", 200, "origin:business", "business"},
+		{cl, "https://one.test/app", 404, "", ""},
+		{cl, "https://one.test/missing", 404, "", ""},
+		{f.client(redirect, ""), "http://one.test/app/", 308, "", ""},
+		{f.client(stream, ""), "http://one.test/app/", 200, "origin:", ""},
+	} {
+		status, body, h := request(t, tc.client, tc.url, "one.test")
+		if status != tc.status || h.Get("X-Owner") != tc.owner || tc.body != "" && body != tc.body {
+			t.Errorf("%s: %d %q %v", tc.url, status, body, h)
+		}
+	}
+}
 
 func TestHTTPOptionTraffic(t *testing.T) {
 	f := newFixture(t)
