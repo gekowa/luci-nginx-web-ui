@@ -20,18 +20,61 @@ func (p *regexPaths) appendAtom(n int) {
 }
 func (p *regexPaths) nextAlternative() { *p = regexPaths{sum: p.total(), sequence: 1, atom: 1} }
 
+const regexEscapes = `.()+*?[]{}^$|\-wWdDsS`
+
+// Scan one bracket expression without interpreting its members as regexp
+// operators. syntax.Parse subsequently validates its ranges and POSIX names.
+func classEnd(s string, start int) int {
+	i := start + 1
+	if i < len(s) && s[i] == '^' {
+		i++
+	}
+	if i < len(s) && s[i] == ']' {
+		i++
+	} // literal in the first member position
+	for ; i < len(s); i++ {
+		switch s[i] {
+		case ']':
+			return i
+		case '\\':
+			i++
+			if i == len(s) || !strings.ContainsRune(regexEscapes, rune(s[i])) {
+				return -1
+			}
+		case '[':
+			if strings.HasPrefix(s[i:], "[:") {
+				j := i + 2
+				if j < len(s) && s[j] == '^' {
+					j++
+				}
+				for j < len(s) && s[j] >= 'a' && s[j] <= 'z' {
+					j++
+				}
+				if strings.HasPrefix(s[j:], ":]") {
+					i = j + 1
+				}
+			}
+		default:
+			if s[i] < 32 || s[i] > 126 {
+				return -1
+			}
+		}
+	}
+	return -1
+}
+
 // Go and PCRE share this small regular-language subset. Parse the expression
 // structurally; also bound branching on its original spelling, before parser
 // simplifications. No engine-specific instructions, backreferences, repeated
 // groups, or unbounded chains that force a backtracking engine to retry splits.
 func boundedRegex(s string, captures int) bool {
-	if len(s) == 0 || len(s) > 256 || strings.Contains(s, "(?") {
+	if len(s) == 0 || len(s) > 256 {
 		return false
 	}
 	var frames [13]regexPaths // same depth bound as the parsed syntax tree
 	depth := 0
 	frames[0] = regexPaths{sequence: 1, atom: 1}
-	class, unbounded, alternation := false, false, false
+	unbounded, alternation := false, false
 	for i := 0; i < len(s); i++ {
 		c := s[i]
 		if c < 32 || c > 126 {
@@ -39,22 +82,17 @@ func boundedRegex(s string, captures int) bool {
 		}
 		if c == '\\' {
 			i++
-			if i == len(s) || !strings.ContainsRune(`.()+*?[]{}^$|\-wWdDsS`, rune(s[i])) {
+			if i == len(s) || !strings.ContainsRune(regexEscapes, rune(s[i])) {
 				return false
 			}
-			if !class {
-				frames[depth].appendAtom(1)
-			}
-			continue
-		}
-		if class {
-			if c == ']' {
-				class = false
-			}
+			frames[depth].appendAtom(1)
 			continue
 		}
 		switch c {
 		case '(':
+			if strings.HasPrefix(s[i:], "(?") {
+				return false
+			}
 			depth++
 			if depth == len(frames) {
 				return false
@@ -69,7 +107,10 @@ func boundedRegex(s string, captures int) bool {
 			frames[depth].appendAtom(n)
 		case '[':
 			frames[depth].appendAtom(1)
-			class = true
+			i = classEnd(s, i)
+			if i < 0 {
+				return false
+			}
 		case '|':
 			frames[depth].nextAlternative()
 			alternation = true
@@ -107,7 +148,7 @@ func boundedRegex(s string, captures int) bool {
 			i++
 		}
 	}
-	if class || depth != 0 || frames[0].total() > maxRegexPaths || unbounded && alternation {
+	if depth != 0 || frames[0].total() > maxRegexPaths || unbounded && alternation {
 		return false
 	}
 	tree, err := syntax.Parse(s, syntax.Perl)

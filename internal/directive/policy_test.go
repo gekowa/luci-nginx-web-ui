@@ -136,6 +136,26 @@ func TestRegexBranchBudget(t *testing.T) {
 		}
 	}
 }
+
+func TestRegexClassPathBudget(t *testing.T) {
+	// Each class matches one character. Its punctuation is never a branch,
+	// quantifier, group, or the end of the surrounding expression.
+	for _, class := range []string{`[[:space:])|?]`, `[])(?|]`, `[^])|?]`, `[\])|?]`, `[[:digit:][:space:])|?]`} {
+		for _, tc := range []struct {
+			pattern string
+			ok      bool
+		}{{class, true}, {strings.Repeat(class+"?", 7), true}, {strings.Repeat(class+"?", 8), false}, {strings.Repeat(class, 10), true}} {
+			if _, err := Check(Location, "gzip_disable", tc.pattern); (err == nil) != tc.ok {
+				t.Errorf("gzip_disable %q: %v", tc.pattern, err)
+			}
+		}
+	}
+	for _, bad := range []string{`[[:space:]`, `[]`, `[\]`, `[[:bogus:])]`, `(?i)foo`} {
+		if _, err := Check(Location, "gzip_disable", bad); err != InvalidArguments {
+			t.Errorf("invalid pattern %q: %v", bad, err)
+		}
+	}
+}
 func TestCommercialRetryAvailability(t *testing.T) {
 	for _, tc := range []struct {
 		name, value, version string
