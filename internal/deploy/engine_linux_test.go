@@ -380,10 +380,20 @@ func TestCertificateActivationAndRetention(t *testing.T) {
 	r.cfg.Sites = nil
 	b := r.save(t, a)
 	two := issue(t, r, 2)
-	if err := r.e.DeployCertificate(ctx, two); err != nil {
+	marker := r.e.genDir("unexpected-retention-entry")
+	if err := os.Mkdir(marker, 0700); err != nil {
 		t.Fatal(err)
 	}
+	if live, err := r.e.DeployCertificate(ctx, two); err != nil || !live {
+		t.Fatal("rotation lacked live witness", err)
+	}
 	servedSerial(t, r, 102)
+	if d, err := os.ReadFile(r.e.diagnosticPath()); err != nil || string(d) != errCleanup.Error() {
+		t.Fatal("missing separate maintenance warning", err)
+	}
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := r.repo.Get(one.ID, one.Version); err != nil {
 		t.Fatal("rollback cert lost", err)
 	}
@@ -394,8 +404,8 @@ func TestCertificateActivationAndRetention(t *testing.T) {
 		t.Fatal(err)
 	}
 	three := issue(t, r, 3)
-	if err := r.e.DeployCertificate(ctx, three); err != nil {
-		t.Fatal(err)
+	if live, err := r.e.DeployCertificate(ctx, three); err != nil || live {
+		t.Fatal("stopped instance reported live rotation", err)
 	}
 	waitStopped(t, r.e)
 	if err := r.e.EnableLast(ctx); err != nil {
@@ -439,7 +449,7 @@ func TestPendingUnboundMaterial(t *testing.T) {
 	}
 	first := issue(t, r, 20)
 	second := issue(t, r, 21)
-	if err := r.e.DeployCertificate(ctx, second); err != nil {
+	if _, err := r.e.DeployCertificate(ctx, second); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := r.repo.Get(first.ID, first.Version); err != nil {

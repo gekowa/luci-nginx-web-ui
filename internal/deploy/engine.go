@@ -66,6 +66,7 @@ type Status struct {
 	DraftRevision    uint64 `json:"draftRevision"`
 	Pending          bool   `json:"pending"`
 	LastError        string `json:"lastError"`
+	AccessLogging    *bool  `json:"accessLogging,omitempty"`
 }
 
 func (e *Engine) Status() (out Status, err error) {
@@ -81,6 +82,10 @@ func (e *Engine) Status() (out Status, err error) {
 		}
 		out.MasterPID = pid
 		out.Running = pid > 0
+		if !out.Running {
+			disabled := false
+			out.AccessLogging = &disabled
+		}
 		var rev uint64
 		if s.Active != "" {
 			g, err := e.readGen(s.Active)
@@ -88,6 +93,11 @@ func (e *Engine) Status() (out Status, err error) {
 				return errStore
 			}
 			rev = g.Revision
+			if out.Running {
+				if pid, _ := e.witness(ctx, pid, s.Active); pid != 0 {
+					out.AccessLogging = &g.Config.HTTP.AccessLog
+				}
+			}
 		}
 		out.LastError = e.lastError()
 		d, err := store.NewDrafts(e.root).Load()
@@ -273,8 +283,11 @@ func (e *Engine) reconcile(ctx context.Context, restart bool, expected string) (
 	})
 	return next, err
 }
-func (e *Engine) DeployCertificate(ctx context.Context, m cert.Material) error {
-	return e.operation(ctx, func(s *selection) error { return e.deployCertificate(ctx, s, m) })
+
+// DeployCertificate reports live only when the active proxy has confirmed this material.
+func (e *Engine) DeployCertificate(ctx context.Context, m cert.Material) (live bool, err error) {
+	err = e.operation(ctx, func(s *selection) error { var e1 error; live, e1 = e.deployCertificate(ctx, s, m); return e1 })
+	return live && err == nil, err
 }
 
 // ImportCertificate stages a validated replacement under the same lock as
@@ -327,43 +340,46 @@ func (e *Engine) importCertificate(ctx context.Context, id string, chain, key []
 				return err
 			}
 		}
-		return e.deployCertificate(ctx, s, m)
+		_, err = e.deployCertificate(ctx, s, m)
+		return err
 	})
 	return
 }
-func (e *Engine) deployCertificate(ctx context.Context, s *selection, m cert.Material) error {
+func (e *Engine) deployCertificate(ctx context.Context, s *selection, m cert.Material) (bool, error) {
 	var g generation
 	var err error
 	if s.Active != "" {
 		g, err = e.readGen(s.Active)
 		if err != nil {
-			return errStore
+			return false, errStore
 		}
 	}
 	names := assigned(g.Config, m.ID)
 	if _, err = e.pool(s, m.ID).Resolve(m.ID, m.Version, names, e.now()); err != nil {
-		return err
+		return false, err
 	}
 	if !s.Enabled || len(names) == 0 {
-		return e.pruneCertificate(s, m.ID)
+		return false, e.pruneCertificate(s, m.ID)
 	}
 	pid, err := e.service.state(ctx)
 	if err != nil {
-		return err
+		return false, err
 	}
 	witness, err := e.witness(ctx, pid, s.Active)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if g.Versions[m.ID] == m.Version && witness != 0 {
-		return nil // Recovery of a job interrupted immediately after publication.
+		return true, nil // Already witnessed after an interrupted publication.
 	}
 	g.Versions[m.ID] = m.Version
 	var validate func(string) bool
 	if witness != 0 {
 		validate = func(id string) bool { return id == m.ID }
 	}
-	return e.activate(ctx, s, g, validate)
+	err = e.activate(ctx, s, g, validate)
+	// Collection runs after the witnessed selection is durable. Keep its maintenance diagnostic.
+	return err == nil || errors.Is(err, errCleanup), err
 }
 func assigned(c model.Config, id string) []string {
 	var names []string
@@ -586,6 +602,7 @@ func (w *capped) Write(p []byte) (int, error) {
 	w.b = append(w.b, p...)
 	return n, nil
 }
+
 var (
 	errAddress = errors.New("nginx listener address is not available")
 	errBind    = errors.New("nginx could not bind candidate listener")

@@ -97,7 +97,7 @@ func TestUncertainWitnessDoesNotSwitch(t *testing.T) {
 				err = r.e.Restore(call)
 			case "rotation-timeout":
 				replacement := issueAt(t, r.repo, "leaf", 2, r.e.now(), []string{"a.test"})
-				err = r.e.DeployCertificate(call, replacement)
+				_, err = r.e.DeployCertificate(call, replacement)
 			default:
 				err = r.e.Apply(call, b)
 			}

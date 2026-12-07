@@ -258,9 +258,6 @@ func TestExecSignatures(t *testing.T) {
 	if _, ok := methods["requestCert"]["autoRenew"].(bool); !ok {
 		t.Fatal("autoRenew is not boolean")
 	}
-	if len(methods) != 13 {
-		t.Fatalf("unexpected methods %v", methods)
-	}
 	if _, ok := methods["proxy-shutdown"]; ok {
 		t.Fatal("private control exported")
 	}

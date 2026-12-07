@@ -16,6 +16,7 @@ import (
 // In particular {} and [] are table and array, and the integer 32 is INT32.
 var methods = map[string]map[string]any{
 	"status": {}, "getDraft": {}, "listCerts": {"cursor": ""}, "getJob": {"jobID": ""},
+	"addressChoices": {}, "getLogs": {"source": "", "limit": 32, "id": ""},
 	"saveDraft": {"revision": 32, "config": map[string]any{}}, "apply": {"revision": 32}, "enableLast": {}, "stop": {},
 	"setCredentials": {"remove": false, "provider": "", "email": "", "terms": false, "secretId": "", "secretKey": "", "tokenId": "", "tokenKey": ""},
 	"importCert":     {"id": "", "chainPEM": "", "keyPEM": ""}, "removeCert": {"id": ""}, "setRenewal": {"id": "", "enabled": false},

@@ -236,14 +236,14 @@ func TestIndependentExpiredRotations(t *testing.T) {
 	if err := r.e.Apply(ctx, rev); err == nil {
 		t.Fatal("explicit apply accepted expired other certificate")
 	}
-	if err := r.e.DeployCertificate(ctx, a); err != nil {
+	if _, err := r.e.DeployCertificate(ctx, a); err != nil {
 		t.Fatal(err)
 	}
 	servedSerial(t, r, 103)
 	r.ep = second
 	servedSerial(t, r, 102)
 	b := issueAt(t, r.repo, "other", 4, future, []string{"a.test"})
-	if err := r.e.DeployCertificate(ctx, b); err != nil {
+	if _, err := r.e.DeployCertificate(ctx, b); err != nil {
 		t.Fatal(err)
 	}
 	servedSerial(t, r, 104)
@@ -289,10 +289,10 @@ func TestSeparateStagingListener(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := r.e.DeployCertificate(ctx, cert.Material{ID: prod.ID, Version: m.Version}); err == nil {
+	if _, err := r.e.DeployCertificate(ctx, cert.Material{ID: prod.ID, Version: m.Version}); err == nil {
 		t.Fatal("production accepted staging deployment token")
 	}
-	if err := r.e.DeployCertificate(ctx, m); err != nil {
+	if _, err := r.e.DeployCertificate(ctx, m); err != nil {
 		t.Fatal(err)
 	}
 	servedSerial(t, r, 103)

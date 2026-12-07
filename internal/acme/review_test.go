@@ -74,7 +74,7 @@ func expiredPendingRenewal(t *testing.T, auto bool) {
 		placed = true
 		return nil
 	}
-	j.deploy = func(context.Context, cert.Material) error { return errors.New("unavailable") }
+	j.deploy = func(context.Context, cert.Material) (bool, error) { return false, errors.New("unavailable") }
 	if e = j.step(context.Background()); e != nil {
 		t.Fatal(e)
 	}
@@ -137,6 +137,24 @@ func expiredPendingRenewal(t *testing.T, auto bool) {
 		newJob, _, found, err := j.selectJob(context.Background())
 		if err != nil || !found || newJob.JobID == job || newJob.Action != Renew {
 			t.Fatal("worker did not schedule a new renewal after staged chain expiry", err)
+		}
+		// An existing certificate's failed automatic order is scheduled even without a download.
+		if err := j.fail(context.Background(), newJob, failure{code: "ca-rate-limit", after: j.now().Add(2 * time.Hour)}); err != nil {
+			t.Fatal(err)
+		}
+		observe()
+		events := j.RecentEvents(id, 1)
+		if at == nil || len(events) != 1 || events[0].NextAttempt == nil || !events[0].NextAttempt.Equal(*at) {
+			t.Fatal("failed renewal history disagrees with scheduler", at, events)
+		}
+		if err := j.SetRenewal(id, false); err != nil {
+			t.Fatal(err)
+		}
+		if err := j.fail(context.Background(), newJob, failure{code: "dns-propagation"}); err != nil {
+			t.Fatal(err)
+		}
+		if j.RecentEvents(id, 1)[0].NextAttempt != nil {
+			t.Fatal("manual-only renewal advertised automatic retry")
 		}
 	} else if _, e = j.Enqueue(id, Renew); e != nil {
 		t.Fatal("cannot renew expired pending cert", e)

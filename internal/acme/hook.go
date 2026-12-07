@@ -30,6 +30,7 @@ type manifest struct {
 	Names      []string
 	Records    []record
 	Diagnostic string
+	Removed    bool `json:",omitempty"`
 }
 
 func manifestPath(root, job string) string {
@@ -108,6 +109,7 @@ func (m *manifest) apply(ctx context.Context, path string, a dnsAPI, action, nam
 		if e := a.remove(ctx, r); e != nil {
 			return e
 		}
+		m.Removed = true
 		m.Records = slices.Delete(m.Records, i, i+1)
 		return save(path, m)
 	}

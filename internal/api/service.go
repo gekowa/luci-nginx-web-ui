@@ -195,6 +195,10 @@ func (m *manager) call(ctx context.Context, method string, b json.RawMessage) re
 		}
 	}
 	switch method {
+	case "addressChoices":
+		return addressChoices(ctx)
+	case "getLogs":
+		return m.logs(a)
 	case "status":
 		s, err := m.engine.Status()
 		r := done(err)

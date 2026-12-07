@@ -57,16 +57,21 @@ type Policy struct {
 }
 type entry struct {
 	JobStatus
-	Before   string
-	Received string // fingerprint of downloaded material awaiting local validation
-	Release  bool
-	Attempts int
+	Before                          string
+	Received                        string // fingerprint of downloaded material awaiting local validation
+	Release                         bool
+	Attempts                        int
+	CleanupConfirmed                bool       `json:",omitempty"`
+	liveDeployment, retryDeployment bool       // evidence for this transition only; not journaled
+	automaticRetry                  *time.Time // event projection at failure, not persistent admission state
 }
 type queue struct {
-	Policies map[string]Policy
-	Jobs     map[string]entry
-	Limited  map[cert.Environment]time.Time
-	Recent   []string `json:",omitempty"`
+	Policies        map[string]Policy
+	Jobs            map[string]entry
+	Limited         map[cert.Environment]time.Time
+	Recent          []string `json:",omitempty"`
+	changedJob      string
+	retryDeployment bool
 }
 
 var ErrSchedulerStopped = errors.New("certificate scheduler unavailable")
@@ -83,8 +88,10 @@ type Jobs struct {
 	now             func() time.Time
 	order           func(context.Context, orderRequest) error
 	output          func(orderRequest) ([]byte, []byte, error)
-	deploy          func(context.Context, cert.Material) error
+	deploy          func(context.Context, cert.Material) (bool, error)
 	syncManifestDir func(string) error
+	events          []JobEvent
+	nextEvent       int
 }
 
 func NewJobs(root string, e *deploy.Engine) (*Jobs, error) {
@@ -162,7 +169,15 @@ func (j *Jobs) persist(q queue) error {
 		}
 		q.Recent = append(q.Recent, job)
 	}
-	return save(j.journal(), q)
+	if err := save(j.journal(), q); err != nil {
+		return err
+	}
+	if q.changedJob != "" {
+		e := q.Jobs[q.changedJob]
+		e.retryDeployment = q.retryDeployment
+		j.recordEvent(e)
+	}
+	return nil
 }
 func (j *Jobs) signal() {
 	select {
@@ -204,6 +219,7 @@ func (q *queue) add(id string, a Action, attempts int) (string, error) {
 	p.LastJob = job
 	q.Policies[id] = p
 	q.Jobs[job] = entry{JobStatus: JobStatus{JobID: job, ID: id, Action: a, Phase: Queued}, Attempts: attempts}
+	q.changedJob = job
 	return job, nil
 }
 
@@ -278,7 +294,9 @@ func (j *Jobs) Enqueue(id string, a Action) (string, error) {
 			last.Phase = Issuing
 		}
 		last.NextAttempt = time.Time{}
+		q.retryDeployment = true
 		q.Jobs[last.JobID] = last
+		q.changedJob = last.JobID
 		if e = j.persistAdmission(q); e != nil {
 			return "", e
 		}
@@ -513,7 +531,7 @@ func (j *Jobs) change(f func(*queue) error) (err error) {
 	return j.persist(q)
 }
 func (j *Jobs) put(s entry) error {
-	return j.change(func(q *queue) error { q.Jobs[s.JobID] = s; return nil })
+	return j.change(func(q *queue) error { q.Jobs[s.JobID] = s; q.changedJob = s.JobID; return nil })
 }
 func backoff(n int) time.Duration { return time.Minute * 5 << min(n, 8) }
 func (j *Jobs) release(ctx context.Context, s entry) error {
@@ -526,7 +544,7 @@ func (j *Jobs) release(ctx context.Context, s entry) error {
 		}
 	}
 	s.Release = false
-	return j.put(s)
+	return j.change(func(q *queue) error { q.Jobs[s.JobID] = s; return nil }) // Pin bookkeeping is not a new outcome.
 }
 func (j *Jobs) fail(ctx context.Context, s entry, f failure) error {
 	s.Phase = Failed
@@ -537,17 +555,28 @@ func (j *Jobs) fail(ctx context.Context, s entry, f failure) error {
 	if f.after.After(s.NextAttempt) {
 		s.NextAttempt = f.after
 	}
-	if e := j.change(func(q *queue) error {
-		q.Jobs[s.JobID] = s
-		env := q.Policies[s.ID].Environment
-		if (f.code == "ca-rate-limit" || f.httpLimited) && s.NextAttempt.After(q.Limited[env]) {
-			q.Limited[env] = s.NextAttempt
-		}
-		return nil
-	}); e != nil {
-		return e
+	if err := j.putFailure(ctx, s, f.code == "ca-rate-limit" || f.httpLimited); err != nil {
+		return err
 	}
 	return j.release(ctx, s)
+}
+func (j *Jobs) putFailure(ctx context.Context, s entry, limited bool) error {
+	return j.change(func(q *queue) error {
+		q.Jobs[s.JobID] = s
+		q.changedJob = s.JobID
+		p := q.Policies[s.ID]
+		env := p.Environment
+		if limited && s.NextAttempt.After(q.Limited[env]) {
+			q.Limited[env] = s.NextAttempt
+		}
+		if p.AutoRenew && s.Received == "" && s.Diagnostic != "interrupted-order" && !j.Stopped() {
+			if info, err := j.engine.LatestCertificate(ctx, s.ID); err == nil {
+				s.automaticRetry = j.snapshot(*q, p, &info).AutomaticRetryAt
+				q.Jobs[s.JobID] = s
+			}
+		}
+		return nil
+	})
 }
 func (j *Jobs) selectJob(ctx context.Context) (s entry, p Policy, found bool, err error) {
 	j.mu.Lock()
@@ -568,7 +597,9 @@ func (j *Jobs) selectJob(ctx context.Context) (s entry, p Policy, found bool, er
 			}
 			// Mark active under the queue mutex before allowing delete/import.
 			last.Phase = Issuing
+			q.retryDeployment = true
 			q.Jobs[last.JobID] = last
+			q.changedJob = last.JobID
 			if e = j.persist(q); e != nil {
 				return s, p, false, e
 			}
@@ -696,7 +727,7 @@ func (j *Jobs) step(ctx context.Context) error {
 	}
 	m, e := j.engine.GetCertificate(ctx, s.ID, s.Version)
 	if e == nil {
-		e = j.deploy(ctx, m)
+		s.liveDeployment, e = j.deploy(ctx, m)
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()
@@ -708,7 +739,7 @@ func (j *Jobs) step(ctx context.Context) error {
 			s.Diagnostic = "certificate-expired"
 			s.Release = true
 			s.NextAttempt = time.Time{}
-			if e = j.put(s); e != nil {
+			if e = j.putFailure(ctx, s, false); e != nil {
 				return e
 			}
 			j.signal()
@@ -780,6 +811,7 @@ func (j *Jobs) issue(ctx context.Context, s *entry, p Policy, lock *os.File) err
 			return e
 		}
 		s.Cleanup = m.pending()
+		s.CleanupConfirmed = m.Removed && len(s.Cleanup) == 0
 	}
 	if recovery && s.Received != "" {
 		info, e := j.engine.LatestCertificate(ctx, s.ID)

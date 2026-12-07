@@ -61,7 +61,9 @@ func TestResumeDeployment(t *testing.T) {
 		}
 		return chain, key, nil
 	}
-	j.deploy = func(context.Context, cert.Material) error { return errors.New("sensitive subprocess detail") }
+	j.deploy = func(context.Context, cert.Material) (bool, error) {
+		return false, errors.New("sensitive subprocess detail")
+	}
 	id, job, err := j.Request(ctx, []string{"fixture.test", "*.fixture.test"}, cert.Staging, true)
 	if err != nil {
 		t.Fatal(err)
@@ -72,6 +74,9 @@ func TestResumeDeployment(t *testing.T) {
 	s, err := j.Lookup(job)
 	if err != nil || s.Phase != Pending || s.Diagnostic != "deployment" || s.Version == "" {
 		t.Fatalf("not pending: %+v %v", s, err)
+	}
+	if rows := j.RecentEvents(id, 1); len(rows) != 1 || rows[0].Issuance != "succeeded" || rows[0].Deployment != "failed" || rows[0].Cleanup != "unknown" || rows[0].NextAttempt == nil {
+		t.Fatal("missing deployment failure evidence", rows)
 	}
 	version := s.Version
 	drafts := store.NewDrafts(root)
@@ -92,6 +97,9 @@ func TestResumeDeployment(t *testing.T) {
 	s, err = r.Lookup(job)
 	if err != nil || s.Phase != Deployed || s.Version != version || orders != 1 {
 		t.Fatalf("not recovered: %+v orders=%d err=%v", s, orders, err)
+	}
+	if rows := r.RecentEvents(id, 1); len(rows) != 1 || rows[0].Deployment != "unknown" || rows[0].Diagnostic != "no-live-binding" || rows[0].JobID != job {
+		t.Fatal("missing recovery event", rows)
 	}
 	info, err := e.LookupCertificate(ctx, id, version)
 	if err != nil || info.Fingerprint != fingerprint(chain) {
