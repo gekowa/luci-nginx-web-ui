@@ -7,6 +7,12 @@ import { basename, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 const env = process.env, origin = env.TEST_UI_URL;
+const strictWidths=env.TEST_STRICT_FIREWALL_MODAL_WIDTH==='yes';
+if(strictWidths && env.TEST_REPAIR_INPUT){
+  console.error('TEST_REPAIR_INPUT and TEST_STRICT_FIREWALL_MODAL_WIDTH=yes are mutually exclusive.');
+  process.exit(2);
+}
+if(strictWidths)assert.ok(env.TEST_FIREWALL_OPERATOR,'strict modal widths require the disposable firewall reference account');
 assert.match(origin, /^http:\/\/127\.0\.0\.1:\d{1,5}$/);
 assert.equal(env.ALLOW_DISPOSABLE_OPENWRT, 'yes');
 assert.match(env.TEST_BOOT_ID, /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
@@ -188,8 +194,6 @@ const references=[], widthMismatches=[], modalMetrics=`(()=>{
   const modal=document.querySelector('body.modal-overlay-active .modal.cbi-modal'), overlay=modal.parentNode;
   return {width:modal.getBoundingClientRect().width,available:overlay.clientWidth,scrolls:overlay.scrollHeight>overlay.clientHeight};
 })()`;
-const strictWidths=env.TEST_STRICT_FIREWALL_MODAL_WIDTH==='yes';
-if(strictWidths)assert.ok(env.TEST_FIREWALL_OPERATOR,'strict modal widths require the disposable firewall reference account');
 if(env.TEST_FIREWALL_OPERATOR)await withBrowser('FIREWALL_OPERATOR',async({go,viewport,ev,click,hitPoint,wait})=>{
   for(const [width,height] of [[1280,850],[390,850],[800,2200]]){
     await viewport(width,height);await go('rules');await click(button('Add'));

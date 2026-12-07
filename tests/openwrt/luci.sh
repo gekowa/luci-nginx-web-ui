@@ -2,6 +2,10 @@
 # Workstation: Node >=22, Chromium, pinned SSH transport, and two dedicated
 # disposable logins, with reader-only and proxy+certificate operator roles.
 set -eu
+if [ -n "${TEST_REPAIR_INPUT:-}" ] && [ "${TEST_STRICT_FIREWALL_MODAL_WIDTH:-}" = yes ]; then
+	printf '%s\n' 'TEST_REPAIR_INPUT and TEST_STRICT_FIREWALL_MODAL_WIDTH=yes are mutually exclusive.' >&2
+	exit 2
+fi
 . "$(dirname "$0")/target.sh"
 : "${TEST_UI_URL:?loopback SSH-forwarded LuCI origin required}" "${CHROME:?absolute Chromium executable}"
 : "${TEST_OPERATOR:?}" "${TEST_READER:?}" "${TEST_OPERATOR_PASSWORD_FILE:?}" "${TEST_READER_PASSWORD_FILE:?}"
