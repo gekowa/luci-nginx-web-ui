@@ -21,6 +21,8 @@ const summary = label => `[...document.querySelectorAll('.modal summary')].find(
 const text = s => `document.body.innerText.includes(${JSON.stringify(s)})`;
 
 async function withBrowser(role, run) {
+  const firewall = role === 'FIREWALL_OPERATOR';
+  const pageBase = firewall ? origin + '/cgi-bin/luci/admin/network/firewall/' : base;
   const dir = mkdtempSync(join(tmpdir(), 'nginx-webui-chrome-'));
   // agent-browser's native select action is used only on this disposable
   // operator profile. Its ephemeral DevTools port is bound only to loopback.
@@ -56,14 +58,18 @@ async function withBrowser(role, run) {
     const language=lang=>send('Network.setUserAgentOverride',{userAgent:ua.userAgent,acceptLanguage:lang});await language('en-US');
     const ev=async expression=>{const v=await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(v.exceptionDetails)throw Error('Page evaluation failed');return v.result.value;};
     const wait=async expr=>{const end=Date.now()+45000; do{try{const result=await ev(expr);if(result)return result;}catch{}await sleep(140);}while(Date.now()<end);throw Error('Timed out waiting for '+expr);};
-    const go=async path=>{await send('Page.navigate',{url:base+path});await wait(`location.pathname.endsWith('/${path}') && document.readyState==='complete'`);};
-    const click=async expr=>{
+    const go=async path=>{await send('Page.navigate',{url:pageBase+path});await wait(`location.pathname.endsWith('/${path}') && document.readyState==='complete'`);};
+    const viewport=width=>send('Emulation.setDeviceMetricsOverride',{width,height:850,deviceScaleFactor:1,mobile:false});
+    const hitPoint=async expr=>{
       const target=`(()=>{const x=${expr};return x?.type==='checkbox'?(x.labels[0]||x):x})()`;
       await wait(`!!(${target})`);await ev(`(${target}).scrollIntoView({block:'center'})`);
       const point=`(()=>{const x=${target},r=x.getBoundingClientRect(),px=r.x+r.width/2,py=r.y+r.height/2;return x.contains(document.elementFromPoint(px,py))?{x:px,y:py}:null})()`;
       // A LuCI dropdown animates and positions its menu after opening. A
       // non-zero rectangle alone may still point at the form underneath.
-      const pt=await wait(point);
+      return wait(point);
+    };
+    const click=async expr=>{
+      const pt=await hitPoint(expr);
       for(const type of ['mousePressed','mouseReleased'])await send('Input.dispatchMouseEvent',{type,...pt,button:'left',clickCount:1});
     };
     const key=async (k,params={})=>{for(const type of ['keyDown','keyUp'])await send('Input.dispatchKeyEvent',{type,key:k,...params});};
@@ -74,7 +80,7 @@ async function withBrowser(role, run) {
       await ev(`(()=>{const x=${expr};x.focus();x.select()})()`);await send('Input.insertText',{text:value});
       if(combo)await key('Enter',{windowsVirtualKeyCode:13});else await key('Tab',{windowsVirtualKeyCode:9});
     };
-    await go('settings'); const visible=name=>`[...document.querySelectorAll('[name=${name}]')].find(x=>x.offsetWidth)`, user=visible('luci_username'), pass=visible('luci_password');
+    await go(firewall?'rules':'settings'); const visible=name=>`[...document.querySelectorAll('[name=${name}]')].find(x=>x.offsetWidth)`, user=visible('luci_username'), pass=visible('luci_password');
     await field(user,env['TEST_'+role]); const password=readFileSync(env['TEST_'+role+'_PASSWORD_FILE'],'utf8').trim();await field(pass,password);
     assert.equal(await ev(`${user}.value`),env['TEST_'+role]);assert.ok(await ev(`${pass}.value.length === ${password.length}`));
     const select=async(expr,expected)=>{
@@ -108,7 +114,8 @@ async function withBrowser(role, run) {
     };
     const observeDiscovery=()=>send('Fetch.enable',{patterns:[{urlPattern:'*ubus*',requestStage:'Request'}]});
     const blockDiscovery=async blocked=>{rejectDiscovery=blocked;await (blocked?observeDiscovery():send('Fetch.disable'));};
-    await click(button('Log in'));await wait(text('Editing draft revision'));await run({go,ev,field,click,wait,language,select,confirmClick,blockDiscovery,observeDiscovery,discoveryCount:()=>discoveryRequests,accessible});
+    await click(button('Log in'));await wait(firewall?button('Add'):text('Editing draft revision'));
+    await run({go,ev,field,click,key,hitPoint,viewport,wait,language,select,confirmClick,blockDiscovery,observeDiscovery,discoveryCount:()=>discoveryRequests,accessible});
   } finally {try {if(driver)driver('close');} finally {child.kill('SIGTERM');await closed;rmSync(dir,{recursive:true,force:true});}}
 }
 
@@ -176,7 +183,41 @@ if(env.TEST_CERT_OPERATOR)await withBrowser('CERT_OPERATOR',async({go,ev,wait})=
   await go('sites');await wait(text('Editing draft revision'));assert.equal(await ev(`!!(${button('Add site')})`),false);
   const denied=await ev(`fetch('/ubus/',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'call',params:[L.env.sessionid,'nginx-webui','addressChoices',{}]})}).then(r=>r.json()).then(m=>m.error?.code??m.result?.[0])`);assert.ok([-32002,6].includes(denied));await go('certificates');await wait(text('Import or replace certificate'));console.log('Certificate-only operator cannot enumerate network candidates.');
 });
-await withBrowser('OPERATOR',async({go,ev,field,click,wait,select,blockDiscovery})=>{
+// Compare the theme's actual firewall editor, never an assumed pixel width.
+const referenceWidths=new Map(), modalWidth=`document.querySelector('body.modal-overlay-active .modal').getBoundingClientRect().width`;
+if(env.TEST_FIREWALL_OPERATOR)await withBrowser('FIREWALL_OPERATOR',async({go,viewport,ev,click,hitPoint,wait})=>{
+  for(const width of [1280,390]){
+    await viewport(width);await go('rules');await click(button('Add'));
+    await wait(`!!document.querySelector('body.modal-overlay-active .modal.cbi-modal')`);
+    await hitPoint(button('Save'));referenceWidths.set(width,await ev(modalWidth));await click(button('Dismiss'));
+  }
+});
+if(referenceWidths.size)await withBrowser('OPERATOR',async({go,viewport,ev,click,hitPoint,wait})=>{
+  for(const [width,reference] of referenceWidths){
+    await viewport(width);
+    async function measure(name,actions){
+      for(const action of actions)await hitPoint(button(action));
+      const actualWidth=await ev(modalWidth);
+      assert.ok(Math.abs(actualWidth-reference)<=1,`${name}: ${actualWidth} vs firewall ${reference} at ${width}`);
+      console.log(`Modal at ${width}: ${name} ${actualWidth}, firewall ${reference}`);
+    }
+    await go('sites');await wait(button('Add site'));
+    const gutter=`document.querySelector('#modal_overlay').style.getPropertyValue('scrollbar-gutter')`;
+    const previousGutter=await ev(gutter);
+    await click(button('Add site'));await measure('site',['Cancel','Confirm']);
+    await click(button('Path configuration'));await click(button('Edit'));await measure('path',['Cancel','Confirm']);
+    await click(button('Cancel'));await measure('restored site',['Cancel','Confirm']);
+    await click(button('Cancel'));assert.equal(await ev(gutter),previousGutter);
+    await go('streams');await click(button('Add Stream rule'));await measure('stream',['Cancel','Confirm']);await click(button('Cancel'));
+    // The asynchronously populated catalogue sits above the form openers.
+    // Wait for its layout before dispatching pointer clicks on a narrow page.
+    await go('certificates');await wait(`!!document.querySelector('#view table')`);
+    for(const [name,action] of [['Write-only DNS credentials','Save credentials'],['Request certificate','Start issuance'],['Import or replace certificate','Import PEM']]){
+      await click(button(name));await measure(name,[action,'Close']);await click(button('Close'));
+    }
+  }
+});
+await withBrowser('OPERATOR',async({go,ev,field,click,key,wait,select,blockDiscovery})=>{
   const before=actual('getDraft'),old=actual('status');assert.ok(before.ok&&old.ok);
   const connections=before.config.basic.workerConnections===512?513:512;
   await field(input('workerConnections'),String(connections));
@@ -190,14 +231,30 @@ await withBrowser('OPERATOR',async({go,ev,field,click,wait,select,blockDiscovery
   assert.equal(await ev(`(${control('Upstream host')}).value`),'origin.example.test');
   await field(control('Upstream host'),'unused.example.test');await click(button('Cancel'));await wait(text('http://origin.example.test:8080'));
   assert.equal(await ev('document.activeElement.textContent'),'Edit');
-  await click(button('Edit'));await click(button('Confirm'));await click(button('Edit'));
+  const activeTab=()=>ev("document.querySelector('.modal .cbi-tabmenu .cbi-tab a')?.textContent");
+  assert.equal(await activeTab(),'Path configuration');
+  await click(button('Edit'));await field(control('Upstream port'),'8088');await click(button('Confirm'));await wait(text('http://origin.example.test:8088'));
+  await click(button('Quick configuration'));assert.equal(await ev(`(${control('Upstream port')}).value`),'8088');
+  await click(button('Path configuration'));await click(button('Edit'));
   assert.equal(await ev(`(${control('Upstream host')}).value`),'origin.example.test');await click(button('Cancel'));
   await click(button('Add path route'));await field(control('Path prefix'),'/');await field(control('Upstream host'),'origin.example.test.');await field(control('Upstream port'),'8081');await click(button('Confirm'));await wait(text('Duplicate path prefix.'));
   await field(control('Path prefix'),'/api/');await click(button('Confirm'));await click(button('Quick configuration'));
   const toggle=control('Enable quick root path configuration');
   await click(toggle);await click(button('Path configuration'));assert.equal(await ev("document.querySelector('.modal tbody').rows.length"),1);await wait(text('http://origin.example.test.:8081'));
   await click(button('Quick configuration'));await click(toggle);assert.equal(await ev(`(${control('Upstream host')}).value`),'origin.example.test');
+  await field(control('Site name'),'tabs-test');await field(control('Exact domains (space separated)'),'tabs.test');
+  // Type ahead in the closed native select; mouse-opening it would route
+  // subsequent keys to a separate platform popup, outside the CDP page.
+  await ev(`(${control('Listen IP address')}).focus()`);await key('a',{code:'KeyA',windowsVirtualKeyCode:65,text:'a'});
+  assert.equal(await ev(`(${control('Listen IP address')}).value`),'0.0.0.0');
+  await field(control('Listen port'),'65536');await click(button('Path configuration'));await click(button('Confirm'));
+  assert.equal(await activeTab(),'Quick configuration');assert.ok(await ev(`(${control('Listen port')})===document.activeElement`));
+  await field(control('Listen port'),'8082');await click(summary('HTTPS and site parameters'));await click(control('HTTPS listener'));
+  await click(summary('HTTPS and site parameters'));await click(button('Path configuration'));await click(button('Confirm'));
+  assert.equal(await activeTab(),'Quick configuration');assert.ok(await ev(`(${control('Certificate')})===document.activeElement && document.activeElement.closest('details').open`));
+  await click(button('Path configuration'));
   await click(button('Cancel'));assert.deepEqual(actual('getDraft'),saved);
+  await click(button('Add site'));assert.equal(await activeTab(),'Quick configuration');await click(button('Cancel'));
   await go('streams');await click(button('Add Stream rule'));
   for(const host of ['origin.example.test.','::ffff:0:c000:201']){
     await field(control('Upstream host'),host);assert.equal(await ev(`(${control('Upstream host')}).value`),host);

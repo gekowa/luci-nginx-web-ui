@@ -7,7 +7,7 @@
 // A child modal temporarily replaces its parent in LuCI's single modal container.
 const stack = [];
 function show(frame) {
-	frame.dialog = ui.showModal(frame.title, [frame.body, frame.error, frame.actions]);
+	frame.dialog = ui.showModal(frame.title, [frame.body, frame.error, frame.actions], 'cbi-modal');
 }
 function close(value) {
 	const f = stack.pop();
@@ -17,6 +17,7 @@ function close(value) {
 	else {
 		ui.hideModal();
 		dom.content(f.dialog, null);
+		f.restoreGutter();
 	}
 	f.resolve(value);
 	if (f.focus && f.focus.isConnected) f.focus.focus();
@@ -64,6 +65,14 @@ function dialog(title, body, accept, label, onClose) {
 		if (parent) parent.dialog.replaceChildren();
 		stack.push(f);
 		show(f);
+		if (!parent) {
+			// Reserve the tall firewall editor's scrollbar space even for short
+			// editors. The theme still sets the width; overlay scrollbars cost nothing.
+			const style = f.dialog.parentNode.style, prop = 'scrollbar-gutter';
+			const value = style.getPropertyValue(prop), priority = style.getPropertyPriority(prop);
+			style.setProperty(prop, 'stable');
+			f.restoreGutter = () => style.setProperty(prop, value, priority);
+		}
 	});
 }
 function table(columns, rows) {

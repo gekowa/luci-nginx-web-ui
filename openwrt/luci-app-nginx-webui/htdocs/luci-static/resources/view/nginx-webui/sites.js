@@ -6,6 +6,7 @@
 'require nginx-webui.table as table';
 'require nginx-webui.addresses as addresses';
 'require nginx-webui.http-options as options';
+'require nginx-webui.tabs as tabs';
 
 function blank(prefix) {
 	return { prefix, scheme: 'http', backend: { host: '', port: '' } };
@@ -13,11 +14,11 @@ function blank(prefix) {
 function more(label, children) {
 	return E('details', {}, [E('summary', {}, [label]), ...children]);
 }
-function pathFields(p, write, data, withPrefix) {
+function pathFields(p, write, data, validatePrefix) {
 	const f = table.form(p, write),
 		b = table.form(p.backend, write),
 		advanced = table.form(p, write);
-	if (withPrefix) f.field('prefix', _('Path prefix'), { pattern: '/[A-Za-z0-9_.~\\/\\-]*' });
+	if (validatePrefix) f.field('prefix', _('Path prefix'), { pattern: '/[A-Za-z0-9_.~\\/\\-]*', validate: validatePrefix });
 	f.field('scheme', _('Upstream protocol'), { choices: ['http', 'https'], change: () => advanced.sync() });
 	b.field('host', _('Upstream host'), addresses.upstreamField(data));
 	b.field('port', _('Upstream port'), { type: 'number', min: 1, max: 65535 });
@@ -63,6 +64,7 @@ function openSite(s, { creating, writable: write }, data, catalog, others) {
 		red = table.form(redirect, write);
 	f.field('id', _('Site name'), {
 		pattern: '[a-zA-Z0-9][a-zA-Z0-9_\\-]{0,63}',
+		validate: id => !others(id) || _('Site name is already in use.'),
 		help: _('1–64 letters, digits, underscores or hyphens; start with a letter or digit. Example: nas-home.'),
 	});
 	f.field('enabled', _('Enabled'), { type: 'checkbox' });
@@ -115,15 +117,14 @@ function openSite(s, { creating, writable: write }, data, catalog, others) {
 		},
 		edit: (p, { creating }) => {
 			const prev = creating ? null : p.prefix,
-				fields = pathFields(p, write, data, true);
+				fields = pathFields(p, write, data, prefix =>
+					prefix === prev || !s.paths.some(x => x.prefix === prefix) || _('Duplicate path prefix.'));
 			return table.dialog(
 				_('Path route'),
 				fields.node,
 				write
 					? () => {
 							fields.validate();
-							if (p.prefix !== prev && s.paths.some((x) => x.prefix === p.prefix))
-								throw Error(_('Duplicate path prefix.'));
 							return finalize(p);
 					  }
 					: null
@@ -133,7 +134,7 @@ function openSite(s, { creating, writable: write }, data, catalog, others) {
 	function syncRoot() {
 		const p = root();
 		on.setValue(!!p);
-		rootFields = p ? pathFields(p, write, data, false) : null;
+		rootFields = p ? pathFields(p, write, data) : null;
 		dom.content(rootBox, rootFields ? rootFields.node : E('p', {}, [_('Unmatched requests return 404.')]));
 		if (p) parked = null;
 	}
@@ -156,31 +157,18 @@ function openSite(s, { creating, writable: write }, data, catalog, others) {
 		toggle.node,
 		rootBox,
 	]);
-	const ptab = pathTable.node;
-	const nav = E('ul', { class: 'cbi-tabmenu', role: 'tablist' });
-	function switchTab(n) {
-		quick.hidden = n !== 0;
-		ptab.hidden = n !== 1;
-		[...nav.children].forEach((li, i) => {
-			li.className = i === n ? 'cbi-tab' : 'cbi-tab-disabled';
-			li.firstChild.setAttribute('aria-selected', String(i === n));
-		});
-		if (n === 1) pathTable.refresh();
-	}
-	[_('Quick configuration'), _('Path configuration')].forEach((label, i) =>
-		nav.append(
-			E('li', {}, [
-				E('button', { type: 'button', role: 'tab', class: 'cbi-button', click: () => switchTab(i) }, [label]),
-			])
-		)
-	);
-	switchTab(0);
+	const pages = tabs.group([
+		{ name: 'quick', title: _('Quick configuration'), body: quick },
+		{ name: 'paths', title: _('Path configuration'), body: pathTable.node, onActive: pathTable.refresh },
+	], 'quick');
 	return table.dialog(
 		creating ? _('Add site') : _('Site name') + ': ' + s.id,
-		E('div', {}, [nav, quick, ptab]),
+		pages.node,
 		write
 			? () => {
-					switchTab(0);
+					// Path edits have already validated in their child dialog. Reveal
+					// the site's fields before validating so even collapsed errors can focus.
+					pages.activate('quick');
 					f.valid();
 					d.valid();
 					l.valid();
@@ -189,7 +177,6 @@ function openSite(s, { creating, writable: write }, data, catalog, others) {
 					red.valid();
 					params.read();
 					if (rootFields) rootFields.validate();
-					if (others(s.id)) throw Error(_('Site name is already in use.'));
 					s.domains = aux.domains.trim().split(/\s+/);
 					s.listen.port = +s.listen.port;
 					s.paths.forEach(finalize);
