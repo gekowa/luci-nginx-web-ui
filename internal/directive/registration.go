@@ -62,14 +62,17 @@ func targetArguments(s Spec, scope Context, block bool, nargs int) error {
 
 // ValidatePolicySample verifies a freshly read annotation, independent of the
 // previously generated policy. Used offline when regenerating/checking rules.
-func ValidatePolicySample(s Spec, grammar, value string, targetArity bool) error {
-	if grammar == "" {
+func ValidatePolicySample(s Spec, pattern, value string, targetArity bool) error {
+	if pattern == "" {
 		return InvalidArguments
 	}
-	if grammar == "@none" {
+	// Check the argument language with zero words regardless of the sample,
+	// including named handlers and nullable alternatives of ordinary productions.
+	empty := Statement{Name: s.Name}
+	if empty.match(pattern, "") == nil {
 		genuine := false
 		for _, v := range s.Syntax {
-			if v.Args == "" {
+			if v.Args == "" && targetArguments(s, Location, v.Block, 0) == nil {
 				genuine = true
 				break
 			}
@@ -78,6 +81,6 @@ func ValidatePolicySample(s Spec, grammar, value string, targetArity bool) error
 			return InvalidArguments
 		}
 	}
-	_, err := checkForm(Location, s, policy{grammar: grammar}, value, targetArity)
+	_, err := checkForm(Location, s, policy{grammar: pattern}, value, targetArity)
 	return err
 }

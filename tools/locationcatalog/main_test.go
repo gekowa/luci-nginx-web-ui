@@ -65,3 +65,28 @@ func TestReviewRejectsInapplicableRegistration(t *testing.T) {
 		}
 	}
 }
+
+func TestNullableProductionEvidence(t *testing.T) {
+	s := directive.Spec{Name: "sample", DocURL: "https://example.test/", Contexts: []string{"location"}, Syntax: []directive.Syntax{{Args: "setting"}}}
+	for _, g := range []string{`"grammar":"string?","sample":"one"`, `"grammar":"=off / string? identifier*","sample":"off"`, `"grammar":"=off","sample":"off","alternatives":[{"grammar":"string?","sample":"on","minVersion":"1.27.0"}]`} {
+		if _, err := renderPolicy([]directive.Spec{s}, []byte(`[{"names":["sample"],`+g+`}]`)); err == nil {
+			t.Errorf("admitted unproven nullable production %s", g)
+		}
+	}
+	s.Syntax = append(s.Syntax, directive.Syntax{})
+	s.TargetLocation = true
+	s.Registrations = []directive.Registration{{Flags: "NGX_HTTP_LOC_CONF|NGX_CONF_TAKE1"}}
+	if _, err := renderPolicy([]directive.Spec{s}, []byte(`[{"names":["sample"],"grammar":"string?","sample":"one"}]`)); err == nil {
+		t.Fatal("missing target zero-argument registration")
+	}
+}
+func TestAlternativeCannotOverrideRestriction(t *testing.T) {
+	s, _ := directive.Lookup("auth_request")
+	if _, err := renderPolicy([]directive.Spec{s}, []byte(`[{"names":["auth_request"],"grammar":"@offResource","sample":"off","alternatives":[{"grammar":"string","sample":"other","minVersion":"1.27.0"}]}]`)); err == nil {
+		t.Fatal("alternative shadowed base resource boundary")
+	}
+	s, _ = directive.Lookup("proxy_limit_rate")
+	if _, err := renderPolicy([]directive.Spec{s}, []byte(`[{"names":["proxy_limit_rate"],"grammar":"size","sample":"4k","alternatives":[{"grammar":"rateVariable","sample":"$status","minVersion":"1.27.0"},{"grammar":"text","sample":"$host","minVersion":"1.28.0"}]}]`)); err == nil {
+		t.Fatal("alternative shadowed earlier resource boundary")
+	}
+}

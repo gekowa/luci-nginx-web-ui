@@ -58,6 +58,7 @@ func Check(scope Context, name, value string) (Statement, error) {
 		s, err = checkForm(scope, spec, policy{grammar: f.grammar, merge: p.merge}, value, !f.afterTarget)
 		if err == nil {
 			s.MinVersion = f.since
+			s.Edition = f.edition
 			return s, nil
 		}
 		if err != InvalidArguments {
@@ -65,6 +66,14 @@ func Check(scope Context, name, value string) (Statement, error) {
 		}
 	}
 	return Statement{}, err
+}
+
+// match is the argument-language boundary shared with offline policy validation.
+func (s *Statement) match(pattern, raw string) error {
+	if strings.HasPrefix(pattern, "@") {
+		return s.special(pattern, raw)
+	}
+	return grammar(pattern, s.Args)
 }
 func checkForm(scope Context, spec Spec, p policy, value string, targetArity bool) (Statement, error) {
 	name := spec.Name
@@ -95,11 +104,7 @@ func checkForm(scope Context, spec Spec, p policy, value string, targetArity boo
 	case "if":
 		s.Children = IfLocation
 	}
-	if strings.HasPrefix(p.grammar, "@") {
-		err = s.special(p.grammar, value)
-	} else {
-		err = grammar(p.grammar, args)
-	}
+	err = s.match(p.grammar, value)
 	if err != nil {
 		return Statement{}, err
 	}

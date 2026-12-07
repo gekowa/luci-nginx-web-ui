@@ -6,6 +6,20 @@ import (
 	"strings"
 )
 
+const maxRegexPaths = 128
+
+// A frame is sum(completed alternatives) + sequence * current atom.
+// Keep the atom separate so a trailing ? can add the skip path to a group.
+// Values saturate one above the limit before any further multiplication.
+type regexPaths struct{ sum, sequence, atom int }
+
+func (p regexPaths) total() int { return min(maxRegexPaths+1, p.sum+p.sequence*p.atom) }
+func (p *regexPaths) appendAtom(n int) {
+	p.sequence = min(maxRegexPaths+1, p.sequence*p.atom)
+	p.atom = n
+}
+func (p *regexPaths) nextAlternative() { *p = regexPaths{sum: p.total(), sequence: 1, atom: 1} }
+
 // Go and PCRE share this small regular-language subset. Parse the expression
 // structurally; also bound branching on its original spelling, before parser
 // simplifications. No engine-specific instructions, backreferences, repeated
@@ -14,7 +28,9 @@ func boundedRegex(s string, captures int) bool {
 	if len(s) == 0 || len(s) > 256 || strings.Contains(s, "(?") {
 		return false
 	}
-	branches := 1
+	var frames [13]regexPaths // same depth bound as the parsed syntax tree
+	depth := 0
+	frames[0] = regexPaths{sequence: 1, atom: 1}
 	class, unbounded, alternation := false, false, false
 	for i := 0; i < len(s); i++ {
 		c := s[i]
@@ -26,6 +42,9 @@ func boundedRegex(s string, captures int) bool {
 			if i == len(s) || !strings.ContainsRune(`.()+*?[]{}^$|\-wWdDsS`, rune(s[i])) {
 				return false
 			}
+			if !class {
+				frames[depth].appendAtom(1)
+			}
 			continue
 		}
 		if class {
@@ -35,13 +54,27 @@ func boundedRegex(s string, captures int) bool {
 			continue
 		}
 		switch c {
+		case '(':
+			depth++
+			if depth == len(frames) {
+				return false
+			}
+			frames[depth] = regexPaths{sequence: 1, atom: 1}
+		case ')':
+			if depth == 0 {
+				return false
+			}
+			n := frames[depth].total()
+			depth--
+			frames[depth].appendAtom(n)
 		case '[':
+			frames[depth].appendAtom(1)
 			class = true
 		case '|':
-			branches *= 2
+			frames[depth].nextAlternative()
 			alternation = true
 		case '?':
-			branches *= 2
+			frames[depth].atom = min(maxRegexPaths+1, frames[depth].atom+1)
 		case '*', '+':
 			if i == 0 || s[i-1] == ')' || s[0] != '^' || unbounded {
 				return false
@@ -59,19 +92,22 @@ func boundedRegex(s string, captures int) bool {
 			if !ranged {
 				hi = lo
 			}
-			min, e := strconv.Atoi(lo)
-			max, f := strconv.Atoi(hi)
-			if e != nil || f != nil || min < 0 || max < min || max > 32 {
+			lower, e := strconv.Atoi(lo)
+			upper, f := strconv.Atoi(hi)
+			if e != nil || f != nil || lower < 0 || upper < lower || upper > 32 {
 				return false
 			}
-			branches *= max - min + 1
+			frames[depth].atom = min(maxRegexPaths+1, frames[depth].atom*(upper-lower+1))
 			i += j
+		default:
+			frames[depth].appendAtom(1)
 		}
-		if branches > 128 {
-			return false
+		// A lazy suffix changes preference, not the number of admissible paths.
+		if (c == '?' || c == '*' || c == '+' || c == '{') && i+1 < len(s) && s[i+1] == '?' {
+			i++
 		}
 	}
-	if class || unbounded && alternation {
+	if class || depth != 0 || frames[0].total() > maxRegexPaths || unbounded && alternation {
 		return false
 	}
 	tree, err := syntax.Parse(s, syntax.Perl)

@@ -47,6 +47,13 @@ type Argument struct {
 	Text  string
 	Parts []Part
 }
+
+// Edition is an additional requirement of a matched argument form. Empty
+// means no edition requirement is recorded, not proof the module is present.
+type Edition string
+
+const Commercial Edition = "commercial"
+
 type Statement struct {
 	Name       string
 	Args       []Argument
@@ -54,7 +61,8 @@ type Statement struct {
 	Key        string
 	Children   Context
 	Exclusive  bool
-	MinVersion string // Matched syntax alternative’s documented Nginx version; empty for the base form.
+	MinVersion string // Documented lower bound for the matched alternative, if known.
+	Edition    Edition
 }
 type policy struct {
 	grammar string
@@ -64,6 +72,7 @@ type policy struct {
 type versionedForm struct {
 	grammar, since string
 	afterTarget    bool
+	edition        Edition
 }
 
 // The form is not a configuration parser. Each argument is either one bare word

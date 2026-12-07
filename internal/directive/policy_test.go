@@ -3,6 +3,7 @@ package directive
 import (
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -14,7 +15,10 @@ func TestReviewedPolicy(t *testing.T) {
 	var groups []struct {
 		Grammar, Sample, Reason string
 		Names                   []string
-		Alternatives            []struct{ Sample, MinVersion string }
+		Alternatives            []struct {
+			Sample, MinVersion string
+			Edition            Edition
+		}
 	}
 	if err = json.Unmarshal(data, &groups); err != nil {
 		t.Fatal(err)
@@ -37,8 +41,8 @@ func TestReviewedPolicy(t *testing.T) {
 			}
 			for _, a := range g.Alternatives {
 				form, err := Check(Location, n, a.Sample)
-				if err != nil || form.MinVersion != a.MinVersion {
-					t.Errorf("%s alternative %s: floor=%s err=%v", n, a.MinVersion, form.MinVersion, err)
+				if err != nil || form.MinVersion != a.MinVersion || form.Edition != a.Edition {
+					t.Errorf("%s alternative: floor=%s edition=%s err=%v", n, form.MinVersion, form.Edition, err)
 				}
 			}
 		}
@@ -117,5 +121,32 @@ func TestReviewedVersionFloors(t *testing.T) {
 	}
 	if _, err := Check(Location, "proxy_limit_rate", "$request_body"); err != RestrictedResource {
 		t.Errorf("version alternative expanded unsafe variable: %v", err)
+	}
+}
+
+func TestRegexBranchBudget(t *testing.T) {
+	nine := "(aa|bb|cc|dd|ee|ff|gg|hh|ii)"
+	eight := "(a|b|c|d|e|f|g|h)"
+	for _, tc := range []struct {
+		p  string
+		ok bool
+	}{{nine, true}, {strings.Repeat("a??", 7), true}, {nine + nine, true}, {nine + nine + nine, false}, {strings.Repeat("(a|b)", 7), true}, {strings.Repeat("(a|b)", 8), false}, {eight + eight + "(x|y)", true}, {eight + eight + "(x|y)?", false}, {"(" + nine + "|" + nine + ")?", true}, {strings.Repeat("a?", 100), false}} {
+		if _, err := Check(Location, "gzip_disable", tc.p); (err == nil) != tc.ok {
+			t.Errorf("%s: %v", tc.p, err)
+		}
+	}
+}
+func TestCommercialRetryAvailability(t *testing.T) {
+	for _, tc := range []struct {
+		name, value, version string
+		edition              Edition
+	}{{"tunnel_next_upstream", "error denied", "", Commercial}, {"tunnel_next_upstream", "error timeout", "", ""}, {"proxy_next_upstream", "denied", "1.29.3", Commercial}, {"proxy_limit_rate", "$status", "1.27.0", ""}} {
+		s, err := Check(Location, tc.name, tc.value)
+		if err != nil || s.Edition != tc.edition || s.MinVersion != tc.version {
+			t.Errorf("%s %s: edition=%q version=%q err=%v", tc.name, tc.value, s.Edition, s.MinVersion, err)
+		}
+	}
+	if _, err := Check(Location, "tunnel_pass", "example.test:443"); err != ManagedConflict {
+		t.Fatalf("managed tunnel handler: %v", err)
 	}
 }

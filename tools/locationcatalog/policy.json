@@ -804,6 +804,13 @@
   },
   {
     "grammar": "=off / =error|timeout+",
+    "alternatives": [
+      {
+        "grammar": "=error|timeout|denied+",
+        "sample": "denied",
+        "edition": "commercial"
+      }
+    ],
     "sample": "error timeout",
     "names": [
       "tunnel_next_upstream"
@@ -815,6 +822,7 @@
       {
         "grammar": "=error|denied|timeout|invalid_header|http_500|http_503|http_403|http_404|http_429|non_idempotent+",
         "sample": "denied",
+        "edition": "commercial",
         "minVersion": "1.29.3"
       }
     ],
@@ -831,6 +839,7 @@
       {
         "grammar": "=error|denied|timeout|invalid_header|http_500|http_502|http_503|http_504|http_403|http_404|http_429|non_idempotent+",
         "sample": "denied",
+        "edition": "commercial",
         "minVersion": "1.29.3"
       }
     ],
@@ -1376,6 +1385,7 @@
       {
         "grammar": "=error|timeout|invalid_response|not_found|denied+",
         "sample": "denied",
+        "edition": "commercial",
         "minVersion": "1.29.3"
       }
     ]

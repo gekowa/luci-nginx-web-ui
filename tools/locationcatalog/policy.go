@@ -12,7 +12,10 @@ import (
 	"strings"
 )
 
-type alternative struct{ Grammar, Sample, MinVersion string }
+type alternative struct {
+	Grammar, Sample, MinVersion string
+	Edition                     directive.Edition
+}
 type review struct {
 	Grammar, Merge, Reason string
 	Sample                 *string
@@ -86,19 +89,29 @@ func renderPolicy(specs []directive.Spec, data []byte) ([]byte, error) {
 		fmt.Fprintf(&b, "%q: {%q,%q},\n", s.Name, r.Grammar, r.Merge)
 		if len(r.Alternatives) > 0 {
 			fmt.Fprintf(&forms, "%q: {", s.Name)
+			type priorForm struct {
+				grammar     string
+				targetArity bool
+			}
+			previous := []priorForm{{r.Grammar, true}}
 			for _, a := range r.Alternatives {
 				floor, ok := release(a.MinVersion)
-				if !ok || a.Sample == "" || a.Grammar == "" || strings.HasPrefix(a.Grammar, "@") {
+				if a.MinVersion != "" && !ok || a.Edition != "" && a.Edition != directive.Commercial || a.MinVersion == "" && a.Edition == "" || a.Sample == "" || a.Grammar == "" || strings.HasPrefix(a.Grammar, "@") {
 					return nil, fmt.Errorf("invalid versioned production: %s", s.Name)
 				}
-				after := slices.Compare(floor[:], target[:]) > 0
-				if directive.ValidatePolicySample(s, r.Grammar, a.Sample, true) == nil {
-					return nil, fmt.Errorf("versioned sample already matches base: %s", s.Name)
+				after := a.MinVersion != "" && slices.Compare(floor[:], target[:]) > 0
+				// Check the same ordered fallthrough used by directive.Check. A resource
+				// or ownership error in any earlier production is terminal, not a mismatch.
+				for _, prev := range previous {
+					if directive.ValidatePolicySample(s, prev.grammar, a.Sample, prev.targetArity) != directive.InvalidArguments {
+						return nil, fmt.Errorf("unreachable alternative sample: %s", s.Name)
+					}
 				}
 				if err := directive.ValidatePolicySample(s, a.Grammar, a.Sample, !after); err != nil {
 					return nil, fmt.Errorf("invalid versioned sample for %s: %w", s.Name, err)
 				}
-				fmt.Fprintf(&forms, "{%q,%q,%t},", a.Grammar, a.MinVersion, after)
+				fmt.Fprintf(&forms, "{grammar:%q,since:%q,afterTarget:%t,edition:%q},", a.Grammar, a.MinVersion, after, a.Edition)
+				previous = append(previous, priorForm{a.Grammar, !after})
 			}
 			forms.WriteString("},\n")
 		}
