@@ -1,9 +1,8 @@
 package directive
 
 import (
-	"bytes"
 	"encoding/json"
-	"os"
+	"os/exec"
 	"reflect"
 	"strings"
 	"testing"
@@ -39,28 +38,36 @@ func TestContextSelection(t *testing.T) {
 }
 
 func TestCatalogParity(t *testing.T) {
-	raw, err := os.ReadFile("../../openwrt/luci-app-nginx-webui/htdocs/luci-static/resources/nginx-webui/directive-catalog.js")
+	const module = "../../openwrt/luci-app-nginx-webui/htdocs/luci-static/resources/nginx-webui/directive-catalog.js"
+	const load = `
+const source = require('fs').readFileSync(process.argv[1], 'utf8');
+const api = new Function('baseclass', source)({ extend: obj => obj });
+process.stdout.write(JSON.stringify({
+  docsCommit: api.docsCommit, targetVersion: api.targetVersion, fingerprint: api.fingerprint,
+  definitions: api.definitions, candidates: api.candidates.map(spec => spec.name)
+}));`
+	payload, err := exec.Command("node", "-e", load, module).CombinedOutput()
 	if err != nil {
-		t.Fatal(err)
-	}
-	_, payload, ok := bytes.Cut(raw, []byte("const snapshot = "))
-	if !ok {
-		t.Fatal("missing LuCI snapshot")
+		t.Fatalf("loading LuCI catalog: %v\n%s", err, payload)
 	}
 	var js struct {
-		Fingerprint string
-		Definitions []Spec
+		DocsCommit, TargetVersion string
+		Candidates                []string
+		Fingerprint               string
+		Definitions               []Spec
 	}
-	if err = json.NewDecoder(bytes.NewReader(payload)).Decode(&js); err != nil {
+	if err = json.Unmarshal(payload, &js); err != nil {
 		t.Fatal(err)
 	}
-	if js.Fingerprint != Fingerprint || !reflect.DeepEqual(js.Definitions, catalog) {
+	docsCommit, targetVersion := (Spec{}).SourceVersion()
+	if js.DocsCommit != docsCommit || js.TargetVersion != targetVersion || js.Fingerprint != Fingerprint || !reflect.DeepEqual(js.Definitions, catalog) {
 		t.Fatal("LuCI and backend catalog differ")
 	}
-	candidates, matches := 0, 0
+	var candidates []string
+	matches := 0
 	modules := map[string]bool{}
 	prev := ""
-	for _, s := range js.Definitions {
+	for _, s := range catalog {
 		if !s.Direct() {
 			continue
 		}
@@ -68,13 +75,16 @@ func TestCatalogParity(t *testing.T) {
 			t.Fatalf("not sorted and unique: %s", s.Name)
 		}
 		prev = s.Name
-		candidates++
+		candidates = append(candidates, s.Name)
 		modules[s.Module] = true
 		if s.TargetLocation {
 			matches++
 		}
 	}
-	if candidates != 580 || len(modules) != 57 || matches != 434 {
-		t.Fatalf("got %d candidates from %d pages, %d matches", candidates, len(modules), matches)
+	if !reflect.DeepEqual(js.Candidates, candidates) {
+		t.Fatal("exported LuCI candidate names or order differ from Go")
+	}
+	if len(candidates) != 580 || len(modules) != 57 || matches != 434 {
+		t.Fatalf("got %d candidates from %d pages, %d matches", len(candidates), len(modules), matches)
 	}
 }
