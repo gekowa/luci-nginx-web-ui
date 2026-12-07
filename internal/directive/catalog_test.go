@@ -1,7 +1,9 @@
 package directive
 
 import (
+	"bytes"
 	"encoding/json"
+	"os"
 	"os/exec"
 	"reflect"
 	"strings"
@@ -40,13 +42,20 @@ func TestContextSelection(t *testing.T) {
 func TestCatalogParity(t *testing.T) {
 	const module = "../../openwrt/luci-app-nginx-webui/htdocs/luci-static/resources/nginx-webui/directive-catalog.js"
 	const load = `
-const source = require('fs').readFileSync(process.argv[1], 'utf8');
+const source = require('fs').readFileSync(0, 'utf8');
 const api = new Function('baseclass', source)({ extend: obj => obj });
 process.stdout.write(JSON.stringify({
   docsCommit: api.docsCommit, targetVersion: api.targetVersion, fingerprint: api.fingerprint,
   definitions: api.definitions, candidates: api.candidates.map(spec => spec.name)
 }));`
-	payload, err := exec.Command("node", "-e", load, module).CombinedOutput()
+	// Read in the Go test process so Go's result cache tracks the JS input.
+	source, err := os.ReadFile(module)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("node", "-e", load)
+	cmd.Stdin = bytes.NewReader(source)
+	payload, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("loading LuCI catalog: %v\n%s", err, payload)
 	}
