@@ -40,22 +40,25 @@ type Endpoint struct {
 }
 
 type Site struct {
-	ID            string     `json:"id"`
-	Enabled       bool       `json:"enabled"`
-	Domains       []string   `json:"domains"`
-	Listen        Endpoint   `json:"listen"`
-	TLS           bool       `json:"tls"`
-	CertificateID string     `json:"certificateId,omitempty"`
-	Redirect      *Endpoint  `json:"redirect,omitempty"`
-	Paths         []PathRule `json:"paths"`
+	ID            string      `json:"id"`
+	Enabled       bool        `json:"enabled"`
+	Domains       []string    `json:"domains"`
+	Listen        Endpoint    `json:"listen"`
+	TLS           bool        `json:"tls"`
+	CertificateID string      `json:"certificateId,omitempty"`
+	Redirect      *Endpoint   `json:"redirect,omitempty"`
+	ExtraParams   []HTTPParam `json:"extraParams,omitempty"`
+	Paths         []PathRule  `json:"paths"`
 }
 
 type PathRule struct {
-	Prefix     string   `json:"prefix"`
-	Scheme     string   `json:"scheme"`
-	Backend    Endpoint `json:"backend"`
-	VerifyName string   `json:"verifyName,omitempty"`
-	WebSocket  bool     `json:"webSocket"`
+	Prefix      string      `json:"prefix"`
+	Scheme      string      `json:"scheme"`
+	Backend     Endpoint    `json:"backend"`
+	VerifyName  string      `json:"verifyName,omitempty"`
+	WebSocket   bool        `json:"webSocket"`
+	HostMode    string      `json:"hostMode,omitempty"`
+	ExtraParams []HTTPParam `json:"extraParams,omitempty"`
 }
 
 type Stream struct {
@@ -169,6 +172,7 @@ func (c Config) Canonical() Config {
 	c.Streams = slices.Clone(c.Streams)
 	for i := range c.Sites {
 		s := &c.Sites[i]
+		s.ExtraParams = canonicalParams(s.ExtraParams)
 		s.Listen.Host = canonicalHost(s.Listen.Host)
 		if s.Redirect != nil {
 			ep := *s.Redirect
@@ -182,6 +186,10 @@ func (c Config) Canonical() Config {
 		s.Paths = slices.Clone(s.Paths)
 		for j := range s.Paths {
 			p := &s.Paths[j]
+			p.ExtraParams = canonicalParams(p.ExtraParams)
+			if p.HostMode == "$host" {
+				p.HostMode = ""
+			}
 			p.Backend.Host = canonicalHost(p.Backend.Host)
 			p.VerifyName = canonicalHost(p.VerifyName)
 		}

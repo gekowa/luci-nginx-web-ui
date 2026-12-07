@@ -98,6 +98,9 @@ func Validate(c Config) error {
 }
 
 func validateSite(s Site, bindings listeners) error {
+	if err := validateParams(s.ExtraParams); err != nil {
+		return err
+	}
 	if err := endpoint(s.Listen, true); err != nil {
 		return err
 	}
@@ -117,6 +120,14 @@ func validateSite(s Site, bindings listeners) error {
 	}
 	paths := map[string]bool{}
 	for _, p := range s.Paths {
+		switch p.HostMode {
+		case "", "$host", "$http_host", "$host:$proxy_port", "$host:$server_port":
+		default:
+			return errors.New("unsupported upstream Host mode")
+		}
+		if err := validateParams(p.ExtraParams); err != nil {
+			return err
+		}
 		if !prefix.MatchString(p.Prefix) || strings.Contains(p.Prefix, "//") || slices.Contains(strings.Split(p.Prefix, "/"), ".") || slices.Contains(strings.Split(p.Prefix, "/"), "..") || paths[p.Prefix] {
 			return errors.New("invalid or duplicate path prefix")
 		}

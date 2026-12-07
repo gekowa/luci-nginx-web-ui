@@ -99,6 +99,7 @@ func writeHTTP(b *bytes.Buffer, c model.Config, materials map[string]cert.Materi
 			}
 			fmt.Fprintf(b, "    ssl_certificate %s;\n    ssl_certificate_key %s;\n    if ($nw_sni != $host) { return 421; }\n", m.ChainPath, m.KeyPath)
 		}
+		writeParams(b, s.ExtraParams)
 		writeLocations(b, s.Paths)
 		b.WriteString("  }\n")
 		if s.Redirect != nil {
@@ -146,10 +147,21 @@ func writeLocations(b *bytes.Buffer, paths []model.PathRule) {
 	}
 }
 
+func writeParams(b *bytes.Buffer, params []model.HTTPParam) {
+	for _, p := range params {
+		fmt.Fprintf(b, "      %s %s;\n", p.Name, p.Value)
+	}
+}
+
 func writeLocation(b *bytes.Buffer, modifier, prefix string, p model.PathRule) {
 	fmt.Fprintf(b, "    location %s %s {\n      proxy_pass %s://%s;\n", modifier, prefix, p.Scheme, backendAddress(p.Backend))
-	b.WriteString(`      proxy_http_version 1.1;
-      proxy_set_header Host $host;
+	writeParams(b, p.ExtraParams)
+	host := p.HostMode
+	if host == "" {
+		host = "$host"
+	}
+	fmt.Fprintf(b, "      proxy_http_version 1.1;\n      proxy_set_header Host %s;", host)
+	b.WriteString(`
       proxy_set_header Forwarded '';
       proxy_set_header X-Real-IP $remote_addr;
       proxy_set_header X-Forwarded-For $remote_addr;
