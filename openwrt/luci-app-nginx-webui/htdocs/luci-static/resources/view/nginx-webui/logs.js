@@ -13,7 +13,7 @@ return view.extend({
 	handleReset: null,
 	render: function () {
 		const life = editor.lifetime(), panels = {};
-		let serial = 0;
+		let serial = 0, pendingSource, pendingID;
 		const id = new URLSearchParams(location.search).get('certificate');
 		const filter = new ui.Textfield(id && /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(id) ? id : '', {
 			id: 'nw-log-certificate', maxlength: 64, placeholder: _('All certificates'),
@@ -28,6 +28,8 @@ return view.extend({
 			const { message, list } = panels[source];
 			const n = ++serial,
 				alive = () => n === serial && life.alive;
+			pendingSource = source;
+			pendingID = certificateID;
 			list.replaceChildren();
 			editor.notice(message, _('Loading…'), false);
 			try {
@@ -83,13 +85,19 @@ return view.extend({
 				);
 			} catch (e) {
 				if (alive()) editor.notice(message, e.message, true);
+			} finally {
+				if (n === serial) pendingSource = null;
 			}
 		}
 		const group = tabs.group(Object.entries(titles).map(([source, title]) => {
 			const message = E('div', { role: 'status' }), list = E('div');
-			const read = () => refresh(source, source === 'renewal' ? filter.getValue() : null);
+			const read = (manual = false) => {
+				const id = source === 'renewal' ? filter.getValue() : null;
+				if (manual && pendingSource === source && pendingID === id) return;
+				return refresh(source, id);
+			};
 			panels[source] = { message, list, read };
-			const controls = E('form', { submit: ev => { ev.preventDefault(); read(); } });
+			const controls = E('form', { submit: ev => { ev.preventDefault(); read(true); } });
 			if (source === 'renewal') controls.append(filterBox);
 			controls.append(E('button', { type: 'submit', class: 'cbi-button cbi-button-neutral' }, [_('Refresh')]));
 			return { name: source, title, body: E('div', {}, [controls, message, list]), onActive: read };

@@ -52,6 +52,7 @@ async function withBrowser(role, run) {
       logReads.push(Object.hasOwn(args,'id')?{source:args.source,id:args.id}:{source:args.source});
       if(heldLog?.source===args.source && !heldLog.requestId){
         Object.assign(heldLog,{requestId,networkId});delay=true;
+        heldLog.captured.resolve(true);
       }
     }
     if(delay)return;
@@ -154,23 +155,25 @@ async function withBrowser(role, run) {
       await send('Network.enable');await observeDiscovery();
       return {reads:logReads,delayNext(source){
         assert.ok(!heldLog);
-        heldLog={source,finished:Promise.withResolvers()};
-        return async()=>{
-          assert.ok(heldLog.requestId,'expected delayed log read');
+        const hold=heldLog={source,captured:Promise.withResolvers(),finished:Promise.withResolvers()};
+        const captured=async()=>assert.ok(await Promise.race([hold.captured.promise,sleep(8000,false,{ref:false})]),'expected log request was not captured');
+        async function release(){
+          assert.ok(hold.requestId,'expected delayed log read');
           // Compare the active result in the page, without exporting log text.
           const {result}=await send('Runtime.evaluate',{expression:`(()=>{
             const pane=document.querySelector('#view [data-tab-title][data-tab-active=true]');
             const node=pane.querySelector('table,p'), text=pane.textContent;
             return ()=>pane.querySelector('table,p')===node && pane.textContent===text;
           })()`});
-          await send('Fetch.continueRequest',{requestId:heldLog.requestId});
-          assert.ok(await Promise.race([heldLog.finished.promise,sleep(8000,false,{ref:false})]),'delayed log read did not complete');
+          await send('Fetch.continueRequest',{requestId:hold.requestId});
+          assert.ok(await Promise.race([hold.finished.promise,sleep(8000,false,{ref:false})]),'delayed log read did not complete');
           heldLog=null;
           await ev(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))`);
           const check=await send('Runtime.callFunctionOn',{objectId:result.objectId,functionDeclaration:'function(){return this()}',returnByValue:true});
           assert.ok(check.result.value,'late log response replaced the active result');
           await send('Runtime.releaseObject',{objectId:result.objectId});
-        };
+        }
+        return {captured,release};
       }};
     }
     async function interceptCatalogue(timeoutMs=8000){
@@ -295,7 +298,7 @@ async function certificateSelection() {
       assert.ok(r.ok && r.id,'synthetic certificate import failed');
     }
     const before = actual('getDraft');
-    await withBrowser('OPERATOR',async({go,ev,wait,click,field,select,confirmClick,checkCleared,interceptCatalogue,inspectRefresh,observeLogs,viewport})=>{
+    await withBrowser('OPERATOR',async({go,ev,wait,click,key:press,field,select,confirmClick,checkCleared,interceptCatalogue,inspectRefresh,observeLogs,viewport})=>{
       // Settings never requests listCerts. A missing trigger must fail and
       // disarm itself; the subsequent real catalogue read must pass through.
       const noRequest=await interceptCatalogue(20);
@@ -375,14 +378,21 @@ async function certificateSelection() {
       await wait(`location.pathname.endsWith('/logs') && document.querySelector('#view input')`);
       assert.ok(await ev(`(${logFilter})?.value===${JSON.stringify(second)}`),'certificate detail must open its native renewal pane with the selected ID');
       await wait(logReady('renewal'));
-      const releaseAccess=logs.delayNext('access');
-      await click(logTab('access'));await click(logTab('error'));await wait(logReady('error'));
-      await releaseAccess();
+      const access=logs.delayNext('access');
+      await click(logTab('access'));await access.captured();
+      await click(logTab('error'));await wait(logReady('error'));await access.release();
       assert.equal(await ev(`!!(${logPane('access')}).querySelector('table,p')`),false,'inactive access pane accepted a stale response');
       await click(logTab('renewal'));await wait(logReady('renewal'));
       assert.equal(await ev(`(${logFilter}).value`),second);
+      const renewal=logs.delayNext('renewal'), enter=()=>press('Enter',{code:'Enter',windowsVirtualKeyCode:13,text:'\r'});
+      await click(button('Refresh'));await renewal.captured();
+      await click(button('Refresh'));await click(logFilter);await enter();
+      await field(logFilter,first);await click(logFilter);await enter();await wait(logReady('renewal'));
+      await renewal.release();
       await click(button('Refresh'));await wait(logReady('renewal'));
-      assert.deepEqual(logs.reads,[{source:'renewal',id:second},{source:'access'},{source:'error'},{source:'renewal',id:second},{source:'renewal',id:second}]);
+      assert.deepEqual(logs.reads,[{source:'renewal',id:second},{source:'access'},{source:'error'},
+        {source:'renewal',id:second},{source:'renewal',id:second},{source:'renewal',id:first},{source:'renewal',id:first}],
+        'coalesce only identical pending reads; a changed ID and a refresh after settlement must each fetch');
       assert.equal(actual('getDraft').revision,saved.revision,'viewing and refreshing logs must not save the proxy draft');
       await go('certificates');await wait(`!!document.querySelector('#view table')`);
       function catalogIDs(){
@@ -500,6 +510,12 @@ const references=[], modalMetrics=`(()=>{
   const modal=document.querySelector('body.modal-overlay-active .modal.cbi-modal'), overlay=modal.parentNode;
   return {width:modal.getBoundingClientRect().width,available:overlay.clientWidth,scrolls:overlay.scrollHeight>overlay.clientHeight};
 })()`;
+function checkModalWidth(name,product,stock,zone){
+  const reference=product.scrolls===stock.scrolls?stock:zone;
+  assert.equal(product.scrolls,reference.scrolls,`${name}: no stock reference with the same scroll state`);
+  assert.equal(product.available,reference.available,`${name}: different available width from the matched stock editor`);
+  assert.ok(Math.abs(product.width-reference.width)<=1,`${name}: wrong width for its scroll state`);
+}
 if(env.TEST_FIREWALL_OPERATOR)await withBrowser('FIREWALL_OPERATOR',async({go,viewport,ev,click,hitPoint,wait})=>{
   for(const [width,height] of [[1280,850],[390,850],[800,2200]]){
     await viewport(width,height);await go('rules');await click(button('Add'));
@@ -511,6 +527,10 @@ if(env.TEST_FIREWALL_OPERATOR)await withBrowser('FIREWALL_OPERATOR',async({go,vi
     // viewport and scrollbar settings. Neither firewall form is saved.
     await go('zones');await click(button('Edit'));await click(button('Conntrack Settings'));
     await hitPoint(button('Dismiss'));const zone=await ev(modalMetrics);
+    // A short form inheriting the long form's width must fail even though
+    // that width belongs to a real stock modal at this very viewport.
+    if(stock.scrolls!==zone.scrolls && Math.abs(stock.width-zone.width)>1)
+      assert.throws(()=>checkModalWidth('mixed geometry',{...zone,width:stock.width},stock,zone),/wrong width for its scroll state/);
     console.log(`Stock firewall ${width}×${height}: rule ${stock.width} (scroll=${stock.scrolls}), zone conntrack ${zone.width} (scroll=${zone.scrolls})`);
     await click(button('Dismiss'));references.push({width,height,stock,zone});
   }
@@ -520,16 +540,9 @@ if(references.length)await withBrowser('OPERATOR',async({go,viewport,ev,click,hi
     await viewport(width,height);
     async function measure(name,actions){
       for(const action of actions)await hitPoint(button(action));
-      const product=await ev(modalMetrics), delta=product.width-stock.width;
-      // A classic scrollbar reduces the space available to the theme.
-      if(product.scrolls===stock.scrolls)
-        assert.ok(Math.abs(delta)<=1,`${name} differs from the rule editor with matching scrollbar state`);
-      else if(Math.abs(delta)>1){
-        assert.equal(product.scrolls,zone.scrolls);
-        assert.equal(product.available,zone.available);
-        assert.ok(Math.abs(product.width-zone.width)<=1,`${name} differs from both stock editor geometries`);
-      }
-      console.log(`Modal ${width}×${height}: ${name} ${product.width} (scroll=${product.scrolls}), firewall ${stock.width} (scroll=${stock.scrolls})`);
+      const product=await ev(modalMetrics);
+      checkModalWidth(name,product,stock,zone);
+      console.log(`Modal ${width}×${height}: ${name} ${product.width} (scroll=${product.scrolls})`);
     }
     await go('sites');await wait(button('Add site'));
     const gutter=`getComputedStyle(document.querySelector('#modal_overlay')).scrollbarGutter`;
