@@ -239,7 +239,14 @@ async function directive({click,ev,wait,field,key}, owner, path, name, args) {
   // The filtered list can still overflow (e.g. gzip). Select through LuCI's
   // keyboard handler rather than clicking a transient, clipped rectangle.
   const item=`(${picker}).querySelector('ul.dropdown li[data-value="${name}"][tabindex="0"]')`;
-  await wait(item);await ev(`(${item}).focus()`);await key('Enter',{windowsVirtualKeyCode:13});
+  // LuCI sizes the open list in requestAnimationFrame, then focuses its
+  // initial option on transitionend. Check after that layout frame and CSS
+  // event delivery. A zero-duration theme creates no transition to await.
+  await wait(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => {
+    const option=${item}, menu=option?.parentElement;
+    resolve(!!menu && !menu.getAnimations().some(a => a instanceof CSSTransition));
+  })))`);
+  await ev(`(${item}).focus()`);await key('Enter',{windowsVirtualKeyCode:13});
   await wait(`(${row}).querySelector('a[href$="#${name}"]')`);
   if(args !== null)await field(`(${row}).querySelector('input[id$=".value"]')`,args);
 }
