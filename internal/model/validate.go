@@ -103,7 +103,7 @@ func Validate(c Config) error {
 }
 
 func validateSite(s Site, bindings listeners, siteIndex int, accessLog bool) error {
-	budget := maxDirectiveNodes
+	var budget directiveBudget
 	pos := position{site: siteIndex, path: -1}
 	tree := treeScope{paths: s.Paths, defaults: true, accessLog: accessLog}
 	if len(s.Paths) == 1 {

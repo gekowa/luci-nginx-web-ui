@@ -6,6 +6,10 @@ set -eu
 root=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd -P)
 : "${CURRENT_DIST:?directory containing delivered IPKs}" "${TEST_TRACE443:?compiled Linux x86/64 tests/openwrt/trace443.c}"
 resolve_ipks "$CURRENT_DIST"
+version=$(sh "$root/tests/openwrt/package.sh" --version)
+[ "${backend_ipk##*/}" = "nginx-webui_${version}_x86_64.ipk" ] && [ "${luci_ipk##*/}" = "luci-app-nginx-webui_${version}_all.ipk" ] || {
+  echo "Traffic acceptance requires both $version build outputs" >&2; exit 2
+}
 . "$(dirname "$0")/target.sh"
 : "${CHROME:?}" "${TEST_AGENT_BROWSER:?absolute agent-browser CLI for native LuCI select elements}" "${TEST_UI_URL:?}" "${TEST_READER_PASSWORD_FILE:?}" "${TEST_OPERATOR_PASSWORD_FILE:?}"
 [ -x "$TEST_AGENT_BROWSER" ]
@@ -33,6 +37,9 @@ remote "cat >'$tmp/test'; test -s '$tmp/test'; chmod 700 '$tmp/test'; d='$tmp'; 
 # Trace the shell running opkg and its descendants, procd-launched services,
 # and the existing rpcd/uhttpd. No register/payload other than port is logged.
 remote "cd '$tmp'; ./watch ready 1 \$(pidof rpcd) \$(pidof uhttpd) \$\$ >trace 2>watch.err </dev/null & watch=\$!; echo \$watch >watch.pid; for i in \$(seq 1 10); do test ! -f ready || break; kill -0 \$watch; sleep 1; done; test -f ready; touch installing; opkg install ./nginx-webui.ipk ./luci-app-nginx-webui.ipk; kill -0 \$watch; test ! -s trace"
+for pkg in nginx-webui luci-app-nginx-webui; do
+  [ "$(remote "opkg list-installed $pkg")" = "$pkg - $version" ] || { echo "Wrong installed $pkg version" >&2; exit 2; }
+done
 for i in $(seq 1 30); do remote 'ubus call nginx-webui status' 2>/dev/null | jq -e '.ok and (.running|not) and .activeGeneration==""' >/dev/null && break; sleep 1; done
 remote "cd '$tmp'; echo \$\$ >client.pid; export TEST_BOOT_ID='$TEST_BOOT_ID' TEST_TRAFFIC_DIR='$tmp'; exec ./test -test.run '^TestPackagedTraffic$' -test.v -test.timeout 6m >result 2>&1" &
 client=$!

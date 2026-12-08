@@ -46,6 +46,16 @@
     "reason": "Managed HTTP version, real client identity, SNI and certificate verification are not editable here."
   },
   {
+    "grammar": "@requestBody",
+    "sample": "on",
+    "names": ["proxy_pass_request_body"]
+  },
+  {
+    "grammar": "@slice",
+    "sample": "0",
+    "names": ["slice"]
+  },
+  {
     "grammar": "@resource",
     "sample": "",
     "names": [
@@ -522,7 +532,6 @@
       "scgi_temp_file_write_size",
       "send_lowat",
       "sendfile_max_chunk",
-      "slice",
       "ssi_min_file_chunk",
       "ssi_value_length",
       "subrequest_output_buffer_size",
@@ -1276,7 +1285,6 @@
       "proxy_force_ranges",
       "proxy_ignore_client_abort",
       "proxy_intercept_errors",
-      "proxy_pass_request_body",
       "proxy_pass_request_headers",
       "proxy_pass_trailers",
       "proxy_request_buffering",

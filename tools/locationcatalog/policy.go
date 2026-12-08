@@ -100,8 +100,8 @@ func renderPolicy(specs []directive.Spec, data []byte) (*policyOutput, error) {
 		}
 		hint := formHint{Empty: directive.ValidatePolicySample(s, r.Grammar, "", true) == nil}
 		switch r.Grammar {
-		case "@ca", "@offResource", "@onResource":
-			// These resource gates accept exactly the validated managed literal.
+		case "@ca", "@offResource", "@onResource", "@requestBody", "@slice":
+			// Offer the canonical form of the sole managed setting.
 			hint.Choices = []string{*r.Sample}
 		}
 		fmt.Fprintf(&b, "%q: {%q,%q},\n", s.Name, r.Grammar, r.Merge)

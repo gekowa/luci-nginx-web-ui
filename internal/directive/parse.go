@@ -67,14 +67,15 @@ type Edition string
 const Commercial Edition = "commercial"
 
 type Statement struct {
-	Name       string
-	Args       []Argument
-	Merge      Merge
-	Key        string
-	Children   Context
-	Exclusive  bool
-	MinVersion string // Documented lower bound for the matched alternative, if known.
-	Edition    Edition
+	Name         string
+	Args         []Argument
+	Merge        Merge
+	Key          string
+	Children     Context
+	Exclusive    bool
+	CommandSince string // Documented lower bound for the command itself, if known.
+	MinVersion   string // Documented lower bound for the matched alternative, if known.
+	Edition      Edition
 }
 type policy struct {
 	grammar string

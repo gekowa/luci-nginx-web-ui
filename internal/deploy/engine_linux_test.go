@@ -22,7 +22,9 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -175,6 +177,71 @@ func (r *rig) response(t *testing.T) {
 	}
 }
 
+func TestManagedRequestBodyTraffic(t *testing.T) {
+	r := newRig(t)
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		b, err := io.ReadAll(req.Body)
+		if err != nil {
+			http.Error(w, "incomplete body", http.StatusBadRequest)
+			return
+		}
+		fmt.Fprintf(w, "%s:%d:%s", req.Method, req.ContentLength, b)
+	}))
+	defer up.Close()
+	path := &r.cfg.Sites[0].Paths[0]
+	path.Backend.Port = up.Listener.Addr().(*net.TCPAddr).Port
+	path.ExtraParams = []model.HTTPParam{{Name: "proxy_pass_request_body", Value: "on"}}
+	// On the prepared Linux fixture, also deploy the supported zero form.
+	// Other installations need not have the optional static slice module.
+	build, err := exec.Command(nginxBin, "-V").CombinedOutput()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(strings.Fields(string(build)), "--with-http_slice_module") {
+		path.ExtraParams = append(path.ExtraParams, model.HTTPParam{Name: "slice", Value: "0"})
+	}
+	rev := r.save(t, 0)
+	if err := r.e.Apply(context.Background(), rev); err != nil {
+		t.Fatal(err)
+	}
+	post := func() {
+		t.Helper()
+		req, err := http.NewRequest("POST", fmt.Sprintf("http://127.0.0.1:%d/", r.ep.Port), strings.NewReader("ordinary body"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Host = "a.test"
+		cl := http.Client{Timeout: 2 * time.Second}
+		resp, err := cl.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		data, err := io.ReadAll(resp.Body)
+		if err != nil || resp.StatusCode != http.StatusOK || string(data) != "POST:13:ordinary body" {
+			t.Fatal("origin did not read the complete ordinary POST")
+		}
+	}
+	post()
+	before, err := r.e.Status()
+	if err != nil || !before.Running || before.MasterPID == 0 {
+		t.Fatal("no confirmed service")
+	}
+	for _, row := range []model.HTTPParam{{Name: "proxy_pass_request_body", Value: "off"}, {Name: "slice", Value: "1k"}} {
+		path.ExtraParams = []model.HTTPParam{row}
+		_, err := r.drafts.Save(rev, r.cfg)
+		var at *model.DirectiveError
+		if !errors.As(err, &at) || at.Code != "managed-conflict" || at.PathIndex != 0 {
+			t.Fatalf("expected managed-framing rejection for %s, got %v", row.Name, err)
+		}
+		after, err := r.e.Status()
+		if err != nil || after.MasterPID != before.MasterPID || after.ActiveGeneration != before.ActiveGeneration || after.DraftRevision != rev || after.Pending {
+			t.Fatal("rejected edit changed confirmed service or draft")
+		}
+		post()
+	}
+}
+
 // This profile is independently identified from the check under test: the
 // image filter is a dynamic module, and the managed HTTP config never loads it.
 func TestDirectiveDiagnosticRetainsService(t *testing.T) {
@@ -197,6 +264,7 @@ func TestDirectiveDiagnosticRetainsService(t *testing.T) {
 	for _, tc := range []struct{ name, value, code string }{
 		{"image_filter_buffer", "517k", "module-unavailable"},
 		{"add_header_inherit", "merge", "version-unavailable"},
+		{"keepalive_min_timeout", "1s", "version-unavailable"},
 		{"proxy_limit_rate", "$server_port", "version-unavailable"},
 		{"js_engine", "qjs", "candidate-rejected"},
 	} {

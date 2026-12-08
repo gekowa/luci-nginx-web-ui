@@ -89,11 +89,11 @@ func (c *Config) UnmarshalJSON(data []byte) error {
 // DecodeObject reads one fixed-schema JSON object into a pointer to a fresh
 // tagged struct. Unlike encoding/json, key matching is exact and unique.
 func DecodeObject(d *json.Decoder, dst any) error {
-	budget := maxDirectiveNodes
+	var budget directiveBudget
 	return decodeValue(d, reflect.ValueOf(dst).Elem(), position{site: -1, path: -1}, &budget)
 }
 
-func decodeValue(d *json.Decoder, v reflect.Value, pos position, budget *int) error {
+func decodeValue(d *json.Decoder, v reflect.Value, pos position, budget *directiveBudget) error {
 	switch v.Kind() {
 	case reflect.Struct, reflect.Pointer, reflect.Slice:
 	default:
@@ -125,6 +125,7 @@ func decodeValue(d *json.Decoder, v reflect.Value, pos position, budget *int) er
 			return fmt.Errorf("expected array for %s", v.Type())
 		}
 		v.Set(reflect.MakeSlice(v.Type(), 0, 0))
+		params, _ := v.Addr().Interface().(*[]HTTPParam)
 		for d.More() {
 			child := pos
 			remaining := budget
@@ -132,16 +133,14 @@ func decodeValue(d *json.Decoder, v reflect.Value, pos position, budget *int) er
 			case reflect.TypeOf(Site{}):
 				child.site = v.Len()
 				child.path = -1
-				n := maxDirectiveNodes
-				remaining = &n
+				remaining = new(directiveBudget)
 			case reflect.TypeOf(PathRule{}):
 				child.path = v.Len()
 			case reflect.TypeOf(HTTPParam{}):
 				child = pos.row(v.Len())
-				if child.depth > maxDirectiveDepth || *remaining <= 0 {
-					return child.failure(directive.InvalidBlock)
+				if err := remaining.enter(child); err != nil {
+					return err
 				}
-				*remaining--
 			}
 			v.Grow(1)
 			v.SetLen(v.Len() + 1)
@@ -152,6 +151,15 @@ func decodeValue(d *json.Decoder, v reflect.Value, pos position, budget *int) er
 					}
 				}
 				return err
+			}
+			if params != nil && !remaining.native {
+				i := v.Len() - 1
+				if !legacyWireRow((*params)[i], (*params)[:i]) {
+					remaining.native = true
+					if err := remaining.limit(child); err != nil {
+						return err
+					}
+				}
 			}
 		}
 	} else {

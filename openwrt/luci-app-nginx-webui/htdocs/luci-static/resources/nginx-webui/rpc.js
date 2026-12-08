@@ -46,7 +46,10 @@ function diagnosticText(at, description) {
 function lastError(status) {
 	const description = directiveMessage(status.lastError);
 	const at = description && directiveLocation(status.lastDiagnostic, status.lastError);
-	return at ? _('Last failed deployment (may refer to an older draft):') + ' ' + diagnosticText(at, description) : status.lastError;
+	if (at) return _('Last failed deployment (may refer to an older draft):') + ' ' + diagnosticText(at, description);
+	// Legacy deployment messages in lastError are sanitized by the manager.
+	// Never use raw diagnostic fields or a free-text RPC message here.
+	return description || (status.lastDiagnostic ? _('Nginx rejected the candidate configuration.') : status.lastError);
 }
 
 // Only importCert can stage an imported production version before failing

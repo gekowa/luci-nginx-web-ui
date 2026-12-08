@@ -93,7 +93,7 @@ func checkForm(scope Context, spec Spec, p policy, value string, targetArity boo
 	if err != nil {
 		return Statement{}, err
 	}
-	s := Statement{Name: name, Args: args, Merge: p.merge, Key: name}
+	s := Statement{Name: name, Args: args, Merge: p.merge, Key: name, CommandSince: spec.CommandSince}
 	switch name {
 	case "location":
 		s.Children = Location
@@ -204,6 +204,29 @@ func (s *Statement) special(rule, raw string) error {
 			}
 			a[0] = Argument{Kind: "time", Text: strconv.FormatUint(n, 10) + "s"}
 		}
+		return nil
+	case "@requestBody":
+		// Body suppression would also require changing managed framing.
+		if err := production("=on|off", a); err != nil {
+			return err
+		}
+		if a[0].Text != "on" {
+			return ManagedConflict
+		}
+		return nil
+	case "@slice":
+		// Nonzero slicing requires a managed upstream Range pairing.
+		if len(a) != 1 {
+			return InvalidArguments
+		}
+		size, ok := quantity(a[0].Text, sizeUnits, 64<<20)
+		if !ok {
+			return InvalidArguments
+		}
+		if size != 0 {
+			return ManagedConflict
+		}
+		a[0].Kind = "size"
 		return nil
 	case "@offResource", "@onResource":
 		expected := "off"

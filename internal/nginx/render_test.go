@@ -417,6 +417,13 @@ func TestDirectiveBuildEvidence(t *testing.T) {
 		{"1.30.0", "--with-http_image_filter_module", "image_filter_buffer", "517k", `unknown directive "image_filter_buffer"`, directive.CandidateRejected},
 		{"1.30.0", "", "add_header_inherit", "merge", `unknown directive "add_header_inherit"`, directive.CandidateRejected},
 		{"vendor", "", "add_header_inherit", "merge", `unknown directive "add_header_inherit"`, directive.CandidateRejected},
+		{"1.25.0", "", "keepalive_min_timeout", "1s", `unknown directive "keepalive_min_timeout"`, directive.VersionUnavailable},
+		{"1.27.4", "", "keepalive_min_timeout", "1s", `unknown directive "keepalive_min_timeout"`, directive.CandidateRejected},
+		{"1.25.0", "", "keepalive_min_timeout", "1s", `unknown directive "keepalive_timeout"`, directive.CandidateRejected},
+		{"1.25.0", "", "early_hints", "1", `unknown directive "early_hints"`, directive.VersionUnavailable},
+		{"1.25.0", "", "proxy_pass_trailers", "on", `unknown directive "proxy_pass_trailers"`, directive.VersionUnavailable},
+		{"1.25.0", "", "js_engine", "qjs", `unknown directive "js_engine"`, directive.CandidateRejected},
+		{"1.25.0", "", "proxy_request_dynamic", "on", `unknown directive "proxy_request_dynamic"`, directive.CandidateRejected},
 		{"1.30.0", "", "proxy_next_upstream", "denied", `invalid value "denied"`, directive.CandidateRejected},
 		{"1.22.1", "", "proxy_limit_rate", "$server_port", `unknown directive "proxy_limit_rate"`, directive.CandidateRejected},
 		{"1.22.1", "", "proxy_limit_rate", "$server_port", `unrelated fixture diagnostic`, directive.CandidateRejected},
@@ -434,7 +441,7 @@ func TestDirectiveBuildEvidence(t *testing.T) {
 		n := 2 + bytes.Count(check[:pos], []byte{'\n'})
 		at := lines.Rejection(l, n, tc.reason)
 		if at == nil || at.Code != tc.want || at.SiteIndex != 0 || at.PathIndex != -1 || !slices.Equal(at.RowPath, []int{0}) {
-			t.Fatal("claimed unsupported availability or lost site-default ownership")
+			t.Fatalf("%s on %s: expected %s at site defaults, got %+v", tc.name, tc.build, tc.want, at)
 		}
 	}
 }

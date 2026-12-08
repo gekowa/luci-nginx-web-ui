@@ -105,6 +105,31 @@ func (n *notation) UnmarshalXML(d *xml.Decoder, start xml.StartElement) error {
 
 var modulePath = regexp.MustCompile(`^(http/)?ngx_\w+_module\.xml$`)
 
+// Only compare the Nginx release for reviewed providers: HTTP core and its
+// standard headers filter, plus OSS proxy commands whose module necessarily
+// parsed the managed global proxy settings before reaching an authored line.
+// A third-party module's appeared-in may refer to its own release series.
+func reviewedFloor(s directive.Spec, appeared []string) string {
+	if !s.Direct() || len(appeared) != 1 {
+		return "" // Do not collapse separate stable/mainline introductions.
+	}
+	switch s.Module {
+	case "ngx_http_core_module", "ngx_core_module", "ngx_http_headers_module":
+	case "ngx_http_proxy_module":
+		switch s.Name {
+		case "proxy_pass_trailers", "proxy_socket_rcvbuf", "proxy_socket_sndbuf":
+		default:
+			return ""
+		}
+	default:
+		return ""
+	}
+	if _, ok := release(appeared[0]); ok {
+		return appeared[0]
+	}
+	return ""
+}
+
 func parseModule(r io.Reader) ([]directive.Spec, error) {
 	var mod struct {
 		XMLName    xml.Name `xml:"module"`
@@ -113,6 +138,7 @@ func parseModule(r io.Reader) ([]directive.Spec, error) {
 			Name     string     `xml:"name,attr"`
 			Contexts []string   `xml:"context"`
 			Syntax   []notation `xml:"syntax"`
+			Appeared []string   `xml:"appeared-in"`
 		} `xml:"section>directive"`
 	}
 	d := xml.NewDecoder(r)
@@ -130,6 +156,7 @@ func parseModule(r io.Reader) ([]directive.Spec, error) {
 			row.Contexts[i] = c
 		}
 		s := directive.Spec{Name: row.Name, Module: strings.TrimSuffix(path.Base(mod.Link), ".html"), DocURL: "https://nginx.org" + mod.Link + "#" + row.Name, Contexts: row.Contexts}
+		s.CommandSince = reviewedFloor(s, row.Appeared)
 		for _, n := range row.Syntax {
 			s.Syntax = append(s.Syntax, directive.Syntax{Args: n.args, Block: n.block})
 		}
@@ -264,6 +291,9 @@ return baseclass.extend({ docsCommit: snapshot.docsCommit, targetVersion: snapsh
 			fmt.Fprintf(&g, "{Args:%q,Block:%t},", n.Args, n.Block)
 		}
 		g.WriteString("},")
+		if s.CommandSince != "" {
+			fmt.Fprintf(&g, "CommandSince:%q,", s.CommandSince)
+		}
 		if len(s.Registrations) > 0 {
 			g.WriteString("Registrations:[]Registration{")
 			for _, r := range s.Registrations {

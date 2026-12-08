@@ -24,6 +24,7 @@ type Spec struct {
 	Name           string         `json:"name"`
 	Module         string         `json:"module"`
 	DocURL         string         `json:"docURL"`
+	CommandSince   string         `json:"commandSince,omitempty"` // Reviewed Nginx command introduction, not an argument or module version.
 	Contexts       []string       `json:"contexts"`
 	Syntax         []Syntax       `json:"syntax"`
 	Registrations  []Registration `json:"registrations,omitempty"`

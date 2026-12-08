@@ -134,6 +134,46 @@ func TestRPCContract(t *testing.T) {
 	}
 }
 
+func TestRPCLargeHistoricalDraft(t *testing.T) {
+	p := testPaths(t)
+	c := model.DefaultConfig()
+	ep := model.Endpoint{Host: "127.0.0.1", Port: 8080}
+	s := model.Site{ID: "legacy", Domains: []string{"legacy.test"}, Listen: ep}
+	for i := 0; i < 205; i++ {
+		s.Paths = append(s.Paths, model.PathRule{Prefix: "/" + strconv.Itoa(i), Scheme: "http", Backend: ep,
+			ExtraParams: []model.HTTPParam{{Name: "proxy_read_timeout", Value: "2s"}, {Name: "proxy_send_timeout", Value: "3s"},
+				{Name: "proxy_connect_timeout", Value: "4s"}, {Name: "client_max_body_size", Value: "1m"}, {Name: "proxy_buffering", Value: "off"}}})
+	}
+	c.Sites = []model.Site{s}
+	b, err := json.Marshal(map[string]any{"revision": 17, "config": c})
+	if err != nil || os.MkdirAll(p.Root, 0700) != nil || os.WriteFile(filepath.Join(p.Root, "draft.json"), b, 0600) != nil {
+		t.Fatal("could not seed historical draft")
+	}
+	defer startManager(t, p)()
+	get := func(rev float64, want string) {
+		t.Helper()
+		got := rawCall(t, p, "getDraft", `{}`)
+		if got["revision"] != rev {
+			t.Fatalf("getDraft did not return historical revision: %v", got["code"])
+		}
+		config := got["config"].(map[string]any)
+		paths := config["sites"].([]any)[0].(map[string]any)["paths"].([]any)
+		if len(paths) != 205 {
+			t.Fatalf("getDraft returned %d historical paths", len(paths))
+		}
+		params := paths[204].(map[string]any)["extraParams"].([]any)
+		if len(params) != 5 || params[4].(map[string]any)["value"] != want {
+			t.Fatal("lost historical path or row")
+		}
+	}
+	get(17, "off")
+	c.Sites[0].Paths[204].ExtraParams[4].Value = "on"
+	if got := testCall(t, p, "saveDraft", map[string]any{"revision": 17, "config": c}); got["revision"] != float64(18) {
+		t.Fatalf("could not edit historical draft: %v", got["code"])
+	}
+	get(18, "on")
+}
+
 func TestRPCDDirectiveDiagnostic(t *testing.T) {
 	p := testPaths(t)
 	defer startManager(t, p)()

@@ -229,7 +229,7 @@ async function withBrowser(role, run) {
 
 // The search text narrows a fixed native list; it is never a directive value.
 const directiveRow = path => `document.querySelector('.modal [data-directive-row="${path}"]')`;
-async function directive({click,ev,wait,field,key}, owner, path, name, args) {
+async function directive({click,ev,wait,field,key,select}, owner, path, name, args) {
   await click(`(${owner}).querySelector(':scope > button.cbi-button-add')`);
   const row=directiveRow(path), search=`(${row}).querySelector('input[type="text"]')`;
   await field(search,name);
@@ -248,7 +248,11 @@ async function directive({click,ev,wait,field,key}, owner, path, name, args) {
   })))`);
   await ev(`(${item}).focus()`);await key('Enter',{windowsVirtualKeyCode:13});
   await wait(`(${row}).querySelector('a[href$="#${name}"]')`);
-  if(args !== null)await field(`(${row}).querySelector('input[id$=".value"]')`,args);
+  if(args !== null){
+    const value=`(${row}).querySelector(':is(select,input)[id$=".value"]')`;
+    if(await ev(`(${value}).matches('select')`))await select(value,args);
+    else await field(value,args);
+  }
 }
 const siteDirectives = `document.querySelector('.modal details .directive-list')`;
 const header = value => ({name:'proxy_set_header',value});
@@ -671,7 +675,7 @@ await withBrowser('OPERATOR',async({go,ev,field,click,key,wait,select,interceptR
       await click(summary('HTTPS and site parameters'));await flag('HTTPS listener');await select(control('Certificate'),id);
       if(name==='alpha'){await flag('Redirect HTTP to HTTPS');await listener('Redirect listen IP',chosenIP);await edit('Redirect listen port',28080);}
       if(name==='alpha'){
-        const tools={click,ev,wait,field,key};
+        const tools={click,ev,wait,field,key,select};
         await directive(tools,siteDirectives,'0','proxy_set_header','X-Scheme https');
         assert.equal(await ev(`(${directiveRow('0')}).querySelector('a').href`),'https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_set_header');
         assert.ok(await ev(`(${directiveRow('0')}).innerText.includes('proxy_set_header field value;')`));
@@ -685,7 +689,7 @@ await withBrowser('OPERATOR',async({go,ev,field,click,key,wait,select,interceptR
       await upstream(routes[0][1]);await click(button('Path configuration'));
       for(const [prefix,port] of routes.slice(1)){
         await click(button('Add path route'));await edit('Path prefix',prefix);await upstream(port);
-        await directive({click,ev,wait,field,key},siteDirectives,'0','proxy_set_header','x-scheme path');await click(button('Confirm'));
+        await directive({click,ev,wait,field,key,select},siteDirectives,'0','proxy_set_header','x-scheme path');await click(button('Confirm'));
       }
       await click(button('Confirm'));
     }
@@ -700,7 +704,7 @@ await withBrowser('OPERATOR',async({go,ev,field,click,key,wait,select,interceptR
     await click(button('Edit'));await click(summary('HTTPS and site parameters'));
     assert.equal(await ev(`(${control('Extensions')}).value`),'fixture other');await click(button('Cancel'));
     // Save errors must target the attempted draft, including unsaved nested rows.
-    const tools={click,ev,wait,field,key};
+    const tools={click,ev,wait,field,key,select};
     const parentEdit=async()=>{await click(button('Edit'));await click(summary('HTTPS and site parameters'));};
     await parentEdit();
     const firstPicker=`(${directiveRow('0')}).querySelector('.cbi-dropdown')`;

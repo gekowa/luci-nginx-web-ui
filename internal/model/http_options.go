@@ -53,9 +53,50 @@ func (p position) failure(c directive.Code) error {
 	return &DirectiveError{p.site, p.path, slices.Clone(p.rows[:p.depth]), c}
 }
 
+// Count every row, including legacy rows, as soon as a site uses the new
+// language. A wholly historical site instead has at most five unique,
+// bounded tokens per business path (and five at site scope).
+type directiveBudget struct {
+	nodes  int
+	native bool
+}
+
+func (b *directiveBudget) enter(at position) error {
+	b.nodes++
+	if at.depth > maxDirectiveDepth {
+		return at.failure(directive.InvalidBlock)
+	}
+	if at.depth > 1 || at.rows[0] >= 5 {
+		b.native = true
+	}
+	return b.limit(at)
+}
+
+func (b *directiveBudget) limit(at position) error {
+	if b.native && b.nodes > maxDirectiveNodes {
+		return at.failure(directive.InvalidBlock)
+	}
+	return nil
+}
+
+// The decoder hasn't run semantic validation yet. Only the original flat,
+// unique, valid tokens may keep its streaming budget exemption.
+func legacyWireRow(p HTTPParam, prior []HTTPParam) bool {
+	if p.Children != nil || len(p.Value) > 12 || !directive.IsLegacy(p.Name) {
+		return false
+	}
+	for _, prev := range prior {
+		if prev.Name == p.Name {
+			return false
+		}
+	}
+	_, err := directive.Check(directive.Location, p.Name, p.Value)
+	return err == nil
+}
+
 // NormalizeHTTPParam accepts one location statement, including a complete block.
 func NormalizeHTTPParam(p HTTPParam) (HTTPParam, error) {
-	budget := maxDirectiveNodes
+	var budget directiveBudget
 	rows := []HTTPParam{p}
 	if err := checkRows(rows, directive.Location, position{site: -1, path: -1}, &budget, treeScope{}); err != nil {
 		return HTTPParam{}, err
@@ -88,7 +129,7 @@ func (t treeScope) child(next string, exact bool) (treeScope, bool) {
 	t.parent, t.exact = next, exact
 	return t, true
 }
-func checkRows(rows []HTTPParam, scope directive.Context, pos position, budget *int, tree treeScope) error {
+func checkRows(rows []HTTPParam, scope directive.Context, pos position, budget *directiveBudget, tree treeScope) error {
 	if len(rows) == 0 {
 		return nil
 	}
@@ -96,10 +137,13 @@ func checkRows(rows []HTTPParam, scope directive.Context, pos position, budget *
 	var extensions map[string]bool
 	for i, p := range rows {
 		at := pos.row(i)
-		if at.depth > maxDirectiveDepth || *budget <= 0 {
-			return at.failure(directive.InvalidBlock)
+		// Check below enforces legacy token bounds and unique keys here.
+		if !budget.native && (p.Children != nil || !directive.IsLegacy(p.Name)) {
+			budget.native = true
 		}
-		*budget--
+		if err := budget.enter(at); err != nil {
+			return err
+		}
 		s, err := directive.Check(scope, p.Name, p.Value)
 		if err != nil {
 			return at.failure(err.(directive.Code))

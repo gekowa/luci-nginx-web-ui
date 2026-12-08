@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=nginx-webui
 PKG_VERSION:=1.0.0
-PKG_RELEASE:=5
+PKG_RELEASE:=6
 PROJECT_ROOT:=$(realpath $(CURDIR)/../..)
 PKG_FILE_DEPENDS:=$(PROJECT_ROOT)/go.mod $(PROJECT_ROOT)/cmd $(PROJECT_ROOT)/internal
 

@@ -1,10 +1,12 @@
 package model
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"luci-nginx-web-ui/internal/directive"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -81,6 +83,52 @@ func TestDirectiveTreeBudget(t *testing.T) {
 	}
 	if err := decode(rows, leaf); err == nil {
 		t.Fatal("decoder reset budget at a path")
+	}
+}
+
+func TestHistoricalBudgetOnlyForFlatLegacySites(t *testing.T) {
+	ep := Endpoint{"127.0.0.1", 8080}
+	newSite := func() Config {
+		c := DefaultConfig()
+		s := Site{ID: "old", Listen: ep, Domains: []string{"old.test"}}
+		for i := 0; i < 205; i++ {
+			s.Paths = append(s.Paths, PathRule{Prefix: "/" + strconv.Itoa(i), Scheme: "http", Backend: ep,
+				ExtraParams: []HTTPParam{{Name: "proxy_connect_timeout", Value: "1s"}, {Name: "proxy_read_timeout", Value: "2s"},
+					{Name: "proxy_send_timeout", Value: "3s"}, {Name: "client_max_body_size", Value: "4m"}, {Name: "proxy_buffering", Value: "off"}}})
+		}
+		c.Sites = []Site{s}
+		return c
+	}
+	for _, tc := range []struct {
+		name string
+		path int
+		row  HTTPParam
+	}{
+		{"native-first", 0, HTTPParam{Name: "gzip", Value: "on"}},
+		{"native-last", 204, HTTPParam{Name: "gzip", Value: "on"}},
+		{"nested-last", 204, HTTPParam{Name: "location", Value: "/204/a", Children: []HTTPParam{{Name: "proxy_buffering", Value: "off"}}}},
+		{"empty-children", 204, HTTPParam{Name: "proxy_connect_timeout", Value: "1s", Children: []HTTPParam{}}},
+		{"duplicate", 0, HTTPParam{Name: "proxy_read_timeout", Value: "2s"}},
+		{"overlong-token", 204, HTTPParam{Name: "proxy_connect_timeout", Value: "0000000000001s"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newSite()
+			c.Sites[0].Paths[tc.path].ExtraParams[0] = tc.row
+			if Validate(c) == nil {
+				t.Fatal("nonhistorical site received the legacy exemption")
+			}
+			b, err := json.Marshal(c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.name == "empty-children" { // omitempty would erase the distinction.
+				b = bytes.Replace(b, []byte(`"name":"proxy_connect_timeout"`), []byte(`"children":[],"name":"proxy_connect_timeout"`), 1)
+			}
+			var decoded Config
+			if json.Unmarshal(b, &decoded) == nil {
+				t.Fatal("decoded an oversized nonhistorical site")
+			}
+		})
 	}
 }
 

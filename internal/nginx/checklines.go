@@ -13,8 +13,8 @@ import (
 // A row may be emitted many times. Retain one small source descriptor, not
 // the checked argument tree or candidate text, after rendering the twin.
 type rowSource struct {
-	at          model.DirectiveError
-	name, since string
+	at                            model.DirectiveError
+	name, commandSince, formSince string
 }
 type mark struct {
 	line   int
@@ -34,7 +34,7 @@ func (b *configBuffer) mark(r *rule) {
 		return
 	}
 	if r.source == nil {
-		r.source = &rowSource{r.at, r.Name, r.MinVersion}
+		r.source = &rowSource{r.at, r.Name, r.CommandSince, r.MinVersion}
 	}
 	data := b.buf.Bytes()
 	b.markedLine += bytes.Count(data[b.markedBytes:], []byte{'\n'})
@@ -152,13 +152,12 @@ func (lines CheckLines) Rejection(l Layout, line int, reason string) *model.Dire
 	at := s.at
 	at.Code = directive.CandidateRejected
 	if reason == `unknown directive "`+s.name+`"` {
-		// ngx_http_headers_module documents both commands as new in 1.29.3.
-		if (s.name == "add_header_inherit" || s.name == "add_trailer_inherit") && l.profile.release.before(release{1, 29, 3}) {
+		if s.commandSince != "" && l.profile.release.before(parseRelease(s.commandSince)) {
 			at.Code = directive.VersionUnavailable
 		} else if l.moduleAbsent(s.name) {
 			at.Code = directive.ModuleUnavailable
 		}
-	} else if s.since != "" && l.profile.release.before(parseRelease(s.since)) {
+	} else if s.formSince != "" && l.profile.release.before(parseRelease(s.formSince)) {
 		// The command was recognized but its reviewed argument form was not.
 		switch reason {
 		case `"`+s.name+`" directive invalid value`, `invalid number of arguments in "`+s.name+`" directive`, `invalid value "denied"`, `invalid parameter "denied"`:

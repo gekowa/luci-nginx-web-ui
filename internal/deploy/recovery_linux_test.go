@@ -17,6 +17,7 @@ import (
 	"luci-nginx-web-ui/internal/cert"
 	"luci-nginx-web-ui/internal/model"
 	"luci-nginx-web-ui/internal/nginx"
+	"luci-nginx-web-ui/internal/store"
 )
 
 // On the explicitly disposable guest rc.common invokes the actual init script.
@@ -74,25 +75,38 @@ func TestRestoreLegacyOptionGeneration(t *testing.T) {
 	ctx := context.Background()
 	s := &r.cfg.Sites[0]
 	s.ExtraParams = []model.HTTPParam{
-		{Name: "proxy_send_timeout", Value: "5s"}, {Name: "client_max_body_size", Value: "4M"},
-		{Name: "proxy_buffering", Value: "off"}, {Name: "proxy_connect_timeout", Value: "1m"}, {Name: "proxy_read_timeout", Value: "9s"},
+		{Name: "proxy_send_timeout", Value: "5s"}, {Name: "client_max_body_size", Value: "4m"},
+		{Name: "proxy_buffering", Value: "off"}, {Name: "proxy_connect_timeout", Value: "60s"}, {Name: "proxy_read_timeout", Value: "9s"},
 	}
 	child := s.Paths[0]
 	child.Prefix = "/child/"
-	s.Paths[0].ExtraParams = []model.HTTPParam{{Name: "proxy_read_timeout", Value: "2m"}}
+	s.Paths[0].ExtraParams = []model.HTTPParam{{Name: "proxy_read_timeout", Value: "120s"}}
 	s.Paths = append(s.Paths, child)
-	rev := r.save(t, 0)
-	if err := r.e.Apply(ctx, rev); err != nil {
+	// Expand the captured root location below for additional paths. Use
+	// slashless prefixes so each adds exactly one historical location.
+	for i := 0; i < 205; i++ {
+		p := child
+		p.Prefix = "/p" + strconv.Itoa(1000+i)
+		p.ExtraParams = s.ExtraParams
+		s.Paths = append(s.Paths, p)
+	}
+	// Seed disk directly: no current Save, Apply, render, live worker or
+	// pre-existing runtime entry may prepare this boot.
+	id := "g-00000000000000000000000000000001"
+	dir := r.e.genDir(id)
+	snapshot := store.Snapshot{Revision: 17, Config: r.cfg}
+	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	status, err := r.e.Status()
-	if err != nil {
-		t.Fatal(err)
+	for file, v := range map[string]any{
+		filepath.Join(dir, "snapshot.json"):   generation{Snapshot: snapshot, Versions: map[string]string{}},
+		filepath.Join(r.e.root, "draft.json"): snapshot,
+		r.e.statePath():                       selection{Enabled: true, Active: id},
+	} {
+		if err := saveJSON(file, v); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := r.e.service.stop(ctx); err != nil {
-		t.Fatal(err)
-	}
-	waitStopped(t, r.e)
 	data, err := os.ReadFile("testdata/legacy-options.conf")
 	if err != nil {
 		t.Fatal(err)
@@ -101,23 +115,38 @@ func TestRestoreLegacyOptionGeneration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	saved := strings.NewReplacer("/legacy-prefix", r.e.layout.Prefix, "legacy-generation", status.ActiveGeneration,
+	template := string(data)
+	_, locations, _ := strings.Cut(template, "    location ^~ / {\n")
+	body, _, _ := strings.Cut(locations, "    }\n")
+	_, defaults, _ := strings.Cut(template, "    if ($nw_authority != $host) { return 421; }\n")
+	defaults, _, _ = strings.Cut(defaults, "    location ^~ / {\n")
+	body = strings.Replace(body, "      proxy_read_timeout 120s;\n", defaults, 1)
+	var extra strings.Builder
+	for _, path := range s.Paths[2:] {
+		extra.WriteString("    location ^~ " + path.Prefix + " {\n" + body + "    }\n")
+	}
+	template = strings.TrimSuffix(template, "  }\n}\n") + extra.String() + "  }\n}\n"
+	saved := strings.NewReplacer("/legacy-prefix", r.e.layout.Prefix, "legacy-generation", id,
 		"user nobody nogroup;", "user nobody "+r.e.layout.WorkerGroup+";", ":18080", ":"+strconv.Itoa(r.ep.Port),
-		":18081", ":"+strconv.Itoa(child.Backend.Port)).Replace(legacyFixtureForBuild(string(data), string(build)))
-	if err := atomicFile(filepath.Join(r.e.genDir(status.ActiveGeneration), "nginx.conf"), []byte(saved)); err != nil {
+		":18081", ":"+strconv.Itoa(child.Backend.Port)).Replace(legacyFixtureForBuild(template, string(build)))
+	if err := atomicFile(filepath.Join(dir, "nginx.conf"), []byte(saved)); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.e.Restore(ctx); err != nil {
 		t.Fatal(err)
 	}
 	r.response(t)
+	status, err := r.e.Status()
+	if err != nil || !status.Enabled || !status.Running || status.ActiveGeneration != id || status.DraftRevision != 17 || status.Pending {
+		t.Fatal("cold start did not recover the confirmed historical selection and draft")
+	}
 
 	// A newer generation that cannot be published must roll back to these
 	// same historical bytes, not simply select a newly rendered generation.
 	r.cfg.Sites = nil
 	persist := r.e.persist
 	r.e.persist = func(string, any) error { return syscall.ENOSPC }
-	err = r.e.Apply(ctx, r.save(t, rev))
+	err = r.e.Apply(ctx, r.save(t, snapshot.Revision))
 	r.e.persist = persist
 	if err == nil {
 		t.Fatal("published a generation after failed persistence")

@@ -4,7 +4,7 @@
 umask 077
 probe=$(mktemp -d /tmp/nginx-webui-probe.XXXXXX)
 trap 'rm -f "$probe/check.conf"; rmdir "$probe"' EXIT
-for form in 'image_filter test' 'slice 1k' 'addition_types text/plain'; do
+for form in 'image_filter test' 'slice 0' 'addition_types text/plain'; do
   name=${form%% *}
   printf 'events {} http { server { location / { %s; } } } nginx_webui_probe_stop;\n' "$form" >"$probe/check.conf"
   if result=$(/usr/sbin/nginx -t -e stderr -p "$probe" -c "$probe/check.conf" 2>&1); then exit 2; fi
