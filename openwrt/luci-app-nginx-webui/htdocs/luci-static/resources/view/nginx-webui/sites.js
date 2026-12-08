@@ -39,6 +39,7 @@ function pathFields(p, write, data, validatePrefix) {
 	const params = options.editParams(p.extraParams || (p.extraParams = []), write);
 	return {
 		node: E('div', {}, [f.node, b.node, more(_('Host, WebSocket and path parameters'), [advanced.node, params.node])]),
+		locate: params.locate,
 		validate: () => {
 			f.valid();
 			b.valid();
@@ -54,7 +55,7 @@ function finalize(p) {
 	if (!p.extraParams?.length) delete p.extraParams;
 	return p;
 }
-function openSite(s, { creating, writable: write }, data, catalog, others) {
+function openSite(s, { creating, writable: write, diagnostic }, data, catalog, others) {
 	s.paths ||= [];
 	const f = table.form(s, write),
 		l = table.form(s.listen, write),
@@ -130,11 +131,11 @@ function openSite(s, { creating, writable: write }, data, catalog, others) {
 			if (removed?.prefix === '/') parked = removed;
 			syncRoot();
 		},
-		edit: (p, { creating }) => {
+		edit: (p, { creating, diagnostic }) => {
 			const prev = creating ? null : p.prefix,
 				fields = pathFields(p, write, data, prefix =>
 					prefix === prev || !s.paths.some(x => x.prefix === prefix) || _('Duplicate path prefix.'));
-			return table.dialog(
+			const result = table.dialog(
 				_('Path route'),
 				fields.node,
 				write
@@ -144,6 +145,8 @@ function openSite(s, { creating, writable: write }, data, catalog, others) {
 					  }
 					: null
 			);
+			if (diagnostic) fields.locate(diagnostic.rowPath, diagnostic.message);
+			return result;
 		},
 	});
 	function syncRoot() {
@@ -176,7 +179,7 @@ function openSite(s, { creating, writable: write }, data, catalog, others) {
 		{ name: 'quick', title: _('Quick configuration'), body: quick },
 		{ name: 'paths', title: _('Path configuration'), body: pathTable.node, onActive: pathTable.refresh },
 	], 'quick');
-	return table.dialog(
+	const result = table.dialog(
 		creating ? _('Add site') : _('Site name') + ': ' + s.id,
 		pages.node,
 		write
@@ -204,6 +207,14 @@ function openSite(s, { creating, writable: write }, data, catalog, others) {
 		null,
 		() => catalog.refreshers.delete(refresh)
 	);
+	if (diagnostic) {
+		if (diagnostic.pathIndex < 0) params.locate(diagnostic.rowPath, diagnostic.message);
+		else {
+			pages.activate('paths');
+			pathTable.open(diagnostic.pathIndex, diagnostic);
+		}
+	}
+	return result;
 }
 return view.extend({
 	handleSave: null,
@@ -239,9 +250,11 @@ return view.extend({
 			}
 			const sites = config.sites || [],
 				streams = config.streams || [];
+			let version = 0;
 			const list = table.collection(sites, {
 				writable: write,
 				add: _('Add site'),
+				changed: () => version++,
 				columns: [
 					_('Site name'),
 					_('Exact domains (space separated)'),
@@ -278,6 +291,16 @@ return view.extend({
 					list.node,
 				]),
 				read: () => ({ sites: list.read() }),
+				version: () => version,
+				locate(d, message) {
+					const s = sites[d.siteIndex];
+					let rows = (d.pathIndex < 0 ? s : s?.paths?.[d.pathIndex])?.extraParams;
+					for (const i of d.rowPath) {
+						if (!rows?.[i]) return;
+						rows = rows[i].children;
+					}
+					list.open(d.siteIndex, { ...d, message });
+				},
 			};
 		});
 	},

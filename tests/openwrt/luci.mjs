@@ -81,7 +81,7 @@ async function withBrowser(role, run) {
     const language=lang=>send('Network.setUserAgentOverride',{userAgent:ua.userAgent,acceptLanguage:lang});await language('en-US');
     const ev=async expression=>{const v=await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(v.exceptionDetails)throw Error('Page evaluation failed');return v.result.value;};
     const wait=async expr=>{const end=Date.now()+45000; do{try{const result=await ev(expr);if(result)return result;}catch{}await sleep(140);}while(Date.now()<end);throw Error('Timed out waiting for '+expr);};
-    const go=async path=>{await send('Page.navigate',{url:pageBase+path});await wait(`location.pathname.endsWith('/${path}') && document.readyState==='complete'`);};
+    const go=async path=>{await send('Page.navigate',{url:pageBase+path});await wait(`location.href===${JSON.stringify(pageBase+path)} && document.readyState==='complete'`);};
     const viewport=(width,height)=>send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});
     const hitPoint=async expr=>{
       const target=`(()=>{const x=${expr};return x?.type==='checkbox'?(x.labels[0]||x):x})()`;
@@ -226,6 +226,21 @@ async function withBrowser(role, run) {
     await run({go,ev,field,click,key,hitPoint,viewport,wait,language,select,confirmClick,checkCleared,interceptCatalogue,inspectRefresh,blockDiscovery,observeDiscovery,observeLogs,discoveryCount:()=>discoveryRequests,accessible});
   } finally {try {if(driver)driver('close');} finally {child.kill('SIGTERM');await closed;rmSync(dir,{recursive:true,force:true});}}
 }
+
+// The search text narrows a fixed native list; it is never a directive value.
+const directiveRow = path => `document.querySelector('.modal [data-directive-row="${path}"]')`;
+async function directive({click,ev,wait,field}, owner, path, name, args) {
+  await click(`(${owner}).querySelector(':scope > button.cbi-button-add')`);
+  const row=directiveRow(path), search=`(${row}).querySelector('input[type="text"]')`;
+  await field(search,name);
+  const picker=`(${row}).querySelector('.cbi-dropdown')`;
+  assert.ok(await ev(`!(${picker}).hasAttribute('multiple') && !(${picker}).querySelector('.create-item-input')`));
+  await click(picker);await click(`(${picker}).querySelector('ul:not(.preview) li[data-value="${name}"]')`);
+  await wait(`(${row}).querySelector('a[href$="#${name}"]')`);
+  if(args !== null)await field(`(${row}).querySelector('input[id$=".value"]')`,args);
+}
+const siteDirectives = `document.querySelector('.modal details .directive-list')`;
+const header = value => ({name:'proxy_set_header',value});
 
 // Focused mode: the pinned fixture already has a damaged production ID on a
 // serving TLS site and an unrelated healthy ID. Neither login has visited the
@@ -498,7 +513,7 @@ await withBrowser('READER',async({go,ev,wait,field,click,viewport,language,obser
   const call=(name,args)=>ev(`fetch('/ubus/',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'call',params:[L.env.sessionid,'nginx-webui',${JSON.stringify(name)},${JSON.stringify(args)}]})}).then(r=>r.json()).then(m=>m.error?.code ?? m.result?.[0])`);
   assert.equal(await call('listCerts',{}),0);
   assert.equal(await call('getLogs',{source:'access',limit:1}),0);assert.ok([-32002,6].includes(await call('addressChoices',{})));
-  for(const [name,args] of [['apply',{revision:0}],['importCert',{}],['setCredentials',{}]])assert.ok([-32002,6].includes(await call(name,args)),name+' must be denied by rpcd');
+  for(const [name,args] of [['saveDraft',{}],['apply',{revision:0}],['importCert',{}],['setCredentials',{}]])assert.ok([-32002,6].includes(await call(name,args)),name+' must be denied by rpcd');
   console.log('Authenticated reader: listCerts allowed; proxy and certificate methods denied.');
 });
 if(env.TEST_CERT_OPERATOR)await withBrowser('CERT_OPERATOR',async({go,ev,wait})=>{
@@ -639,19 +654,83 @@ await withBrowser('OPERATOR',async({go,ev,field,click,key,wait,select,blockDisco
     alias('add');
     try {
     await go('sites');
-    for(const [name,routes] of [['alpha',[['/',f.a],['/long',f.b]]],['beta',[['/',f.b]]]]) {
+    for(const [name,routes] of [['alpha',[['/',f.a],['/long/',f.b]]],['beta',[['/',f.b]]]]) {
       await click(button('Add site'));await edit('Site name',name);await flag('Enabled');
       await edit('Exact domains (space separated)',name+'.test');await listener('Listen IP address',name==='alpha'?chosenIP:initialIP);await edit('Listen port',443);
       await click(summary('HTTPS and site parameters'));await flag('HTTPS listener');await select(control('Certificate'),id);
       if(name==='alpha'){await flag('Redirect HTTP to HTTPS');await listener('Redirect listen IP',chosenIP);await edit('Redirect listen port',28080);}
+      if(name==='alpha'){
+        const tools={click,ev,wait,field};
+        await directive(tools,siteDirectives,'0','proxy_set_header','X-Scheme https');
+        assert.equal(await ev(`(${directiveRow('0')}).querySelector('a').href`),'https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_set_header');
+        assert.ok(await ev(`(${directiveRow('0')}).innerText.includes('proxy_set_header field value;')`));
+        await directive(tools,siteDirectives,'1','proxy_set_header','X-Fixture "second header"');
+        await directive(tools,siteDirectives,'2','types',null);
+        const block=directiveRow('2');await click(`(${block}).querySelector('.directive-list > button.cbi-button-add')`);
+        await field(control('MIME type'),'text/plain');await field(control('Extensions'),'fixture other');
+        await click(`(${directiveRow('1')}).querySelector('button[aria-label="Move up"]')`);
+      }
       async function upstream(port){await edit('Upstream host','127.0.0.1');await edit('Upstream port',port);await click(summary('Host, WebSocket and path parameters'));await flag('WebSocket');}
       await upstream(routes[0][1]);await click(button('Path configuration'));
-      for(const [prefix,port] of routes.slice(1)){await click(button('Add path route'));await edit('Path prefix',prefix);await upstream(port);await click(button('Confirm'));}
+      for(const [prefix,port] of routes.slice(1)){
+        await click(button('Add path route'));await edit('Path prefix',prefix);await upstream(port);
+        await directive({click,ev,wait,field},siteDirectives,'0','proxy_set_header','x-scheme path');await click(button('Confirm'));
+      }
       await click(button('Confirm'));
     }
     await save();const sites=actual('getDraft').config.sites;
     assert.deepEqual(sites.map(s=>[s.certificateId,s.paths.length]),[[id,2],[id,1]]);
     assert.equal(sites[0].listen.host,chosenIP);assert.equal(sites[0].redirect.host,chosenIP);
+    const defaults=[header('X-Fixture "second header"'),header('X-Scheme https'),{name:'types',value:'',children:[{name:'text/plain',value:'fixture other'}]}];
+    assert.deepEqual(sites[0].extraParams,defaults);assert.deepEqual(sites[0].paths[1].extraParams,[header('x-scheme path')]);
+    assert.ok(!sites[1].extraParams?.length);
+    await click(button('Edit'));await click(summary('HTTPS and site parameters'));
+    await click(`(${directiveRow('2')}).querySelector(':scope > .cbi-button-remove')`);await click(button('Cancel'));
+    await click(button('Edit'));await click(summary('HTTPS and site parameters'));
+    assert.equal(await ev(`(${control('Extensions')}).value`),'fixture other');await click(button('Cancel'));
+    // Save errors must target the attempted draft, including unsaved nested rows.
+    const tools={click,ev,wait,field};
+    const parentEdit=async()=>{await click(button('Edit'));await click(summary('HTTPS and site parameters'));};
+    const confirm=()=>click(button('Confirm'));
+    const rowError=async(path,reason)=>{
+      const target=directiveRow(path);
+      await wait(`document.activeElement===(${target}) && (${target}).querySelector(':scope > [role="alert"]').textContent.includes(${JSON.stringify(reason)})`);
+      assert.ok(!await ev(`(${target}).querySelector(':scope > [role="alert"]').textContent.includes('fixture-marker')`));
+    };
+    const revision=actual('getDraft').revision;
+    await parentEdit();await directive(tools,siteDirectives,'3','proxy_set_header','x-SCHEME fixture-marker');await confirm();
+    await click(button('Save draft'));await rowError('3','Site 1, defaults, row 4');assert.equal(actual('getDraft').revision,revision);
+    await field(`(${directiveRow('3')}).querySelector('input[id$=".value"]')`,'Host fixture-marker');await confirm();
+    await click(button('Save draft'));await rowError('3','managed setting');await click(`(${directiveRow('3')}).querySelector(':scope > .cbi-button-remove')`);
+    await confirm();await save();
+    async function pathEdit(){await click(button('Edit'));await click(button('Path configuration'));
+      await click("document.querySelector('.modal [data-tab-title][data-tab=paths] tbody tr:nth-child(2) button')");
+      await click(summary('Host, WebSocket and path parameters'));}
+    await pathEdit();await directive(tools,siteDirectives,'1','limit_except','GET');
+    const children=`(${directiveRow('1')}).querySelector('.directive-list')`;
+    await directive(tools,children,'1.0','include','fixture-marker');await confirm();await confirm();
+    await click(button('Save draft'));await rowError('1.0','Site 1, path 2, row 2.1');await rowError('1.0','restricted resource');
+    await click(`(${directiveRow('1')}).querySelector(':scope > .cbi-button-remove')`);
+    await directive(tools,siteDirectives,'1','image_filter','test');await confirm();await confirm();await save();
+    await click(button('Apply saved revision'));await rowError('1','required module is unavailable');
+    assert.deepEqual(actual('status').lastDiagnostic,{siteIndex:0,pathIndex:1,rowPath:[1],code:'module-unavailable'});
+    assert.equal(actual('status').activeGeneration,old.activeGeneration);
+    await click(`(${directiveRow('1')}).querySelector(':scope > .cbi-button-remove')`);await confirm();await confirm();
+    // The local edit has removed the row, but Apply still tests the saved revision.
+    await click(button('Apply saved revision'));const link=`document.querySelector('#view a[href*="directive="]')`;
+    await wait(link);const diagURL=new URL(await ev(`(${link}).href`));
+    assert.deepEqual([...diagURL.searchParams],[['revision',String(actual('getDraft').revision)],['directive','0,1,1']]);
+    assert.ok(!await ev("!!document.querySelector('body.modal-overlay-active')"));
+    await withBrowser('READER',async({go,wait,ev})=>{
+      await go('sites'+diagURL.search);await wait(`document.activeElement===(${directiveRow('1')}) && (${directiveRow('1')}).innerText.includes('image_filter')`);
+      assert.ok(!await ev(`(${siteDirectives}).querySelector('button, .cbi-dropdown,input:not(:disabled)')`));
+    });
+    await save();
+    // A persisted rejected generation must not target a newer draft when reopened.
+    await go('sites'+diagURL.search);await wait(button('Edit'));await wait(text('Last failed deployment (may refer to an older draft):'));
+    assert.ok(!await ev("!!document.querySelector('body.modal-overlay-active')"));
+    assert.deepEqual(actual('getDraft').config.sites,sites);
+    console.log('Save located duplicate, managed Host and nested resource; Apply located missing image filter without changing the active generation.');
     await go('streams');
     for(const proto of ['tcp','udp']) {
       await click(button('Add Stream rule'));await edit('Rule ID',proto);await flag('Enabled');
@@ -671,6 +750,9 @@ await withBrowser('OPERATOR',async({go,ev,field,click,key,wait,select,blockDisco
       await go('sites');await click(button('Details'));
       const siteName=await accessible('Site name','textbox');
       assert.equal(siteName?.properties.find(p=>p.name==='disabled')?.value.value,true);
+      await click(summary('HTTPS and site parameters'));
+      assert.ok(await ev(`(${directiveRow('0')}).innerText.includes('proxy_set_header') && (${directiveRow('0')}).querySelector('input[id$=".value"]').value==='X-Fixture "second header"'`));
+      assert.ok(await ev(`!(${siteDirectives}).querySelector('button, .cbi-dropdown,input:not(:disabled)')`));
       await click(button('Path configuration'));assert.ok(!await accessible('Site name','textbox'));
       await click(button('Details'));assert.ok(await accessible('Path prefix','textbox'));
       await click(button('Close'));assert.equal(await ev('document.activeElement.textContent'),'Details');

@@ -102,10 +102,10 @@ function collection(items, opts) {
 	const host = E('div'),
 		list = E('div');
 	host.append(list);
-	async function edit(i, trigger) {
+	async function edit(i, trigger, diagnostic) {
 		const creating = i < 0,
 			original = items[i];
-		const item = await opts.edit(creating ? opts.create() : copy(original), { creating, writable: opts.writable });
+		const item = await opts.edit(creating ? opts.create() : copy(original), { creating, writable: opts.writable, diagnostic });
 		if (item == null) return;
 		if (creating) items.push(item);
 		else items[i] = item;
@@ -141,7 +141,7 @@ function collection(items, opts) {
 	}
 	refresh();
 	if (opts.writable) host.append(opener(opts.add, () => edit(-1), 'cbi-button-add'));
-	return { node: host, read: () => items, refresh };
+	return { node: host, read: () => items, refresh, open: (i, diagnostic) => edit(i, true, diagnostic) };
 }
 let seq = 0;
 function form(obj, writable) {

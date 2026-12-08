@@ -91,7 +91,7 @@ function status(node, data, full) {
 	]);
 	if (!full) {
 		node.replaceChildren(E('p', {}, [parts[1][1] + (data.pending ? ' · ' + _('Pending application') : '')]));
-		if (data.lastError) node.append(E('p', { 'class': 'alert-message warning' }, [data.lastError]));
+		if (data.lastError) node.append(E('p', { 'class': 'alert-message warning' }, [api.lastError(data)]));
 		return;
 	}
 	const warnings = [];
@@ -105,7 +105,7 @@ function status(node, data, full) {
 		[_('DNS helper'),c.dnsHook], [_('Certificate scheduler'),data.schedulerRunning]];
 	node.replaceChildren(section(_('Proxy instance'),parts.slice(0,3)), section(_('Configuration revisions'),parts.slice(3)),
 		section(_('Components'), components.map(([k,v]) => [k,v ? _('Available') : _('Unavailable')])));
-	if (data.lastError) node.append(section(_('Last error'), [[_('Diagnostic'),data.lastError]]));
+	if (data.lastError) node.append(section(_('Last error'), [[_('Diagnostic'), api.lastError(data)]]));
 	for (const warning of warnings) node.append(E('p', { 'class': 'alert-message warning' }, [warning]));
 }
 
@@ -125,6 +125,7 @@ async function draftPage(title, build, controls) {
 	root.appendChild(button(_('Refresh status'), refresh));
 	root.appendChild(E('p', {}, [_('Listeners are local endpoints. Check firewall and DNAT rules manually; redirected traffic may not reach this device. No firewall rules are changed.') ]));
 	let draft, editor;
+	let savedVersion = 0;
 	const revision = E('p');
 	function showRevision() { revision.textContent = _('Editing draft revision') + ': ' + draft.revision; }
 	try {
@@ -133,21 +134,39 @@ async function draftPage(title, build, controls) {
 		root.appendChild(revision);
 		editor = await build(draft.config, write, life);
 		root.appendChild(editor.node);
+		// A cross-page link describes only the saved revision that was checked.
+		const q = new URLSearchParams(location.search), at = q.get('directive');
+		if (editor.locate && at && q.get('revision') === String(draft.revision) && /^\d+,(-1|\d+)(,\d+){1,9}$/.test(at)) {
+			const [siteIndex, pathIndex, ...rowPath] = at.split(',').map(Number);
+			editor.locate({ siteIndex, pathIndex, rowPath }, _('Review this directive in the saved revision.'));
+		}
 	} catch (e) { notice(feedback, e.message, true); }
 	function action(method, label, args, success, style) {
 		if (!write) return;
 		bar.appendChild(button(label, async () => {
 			bar.disabled = true;
 			notice(feedback, '', false);
+			const sentVersion = editor?.version?.() || 0;
 			try {
 				const result = await api.call(method, await args());
 				if (life.alive) {
-					if (method === 'saveDraft') { draft.revision = result.revision; showRevision(); }
+					if (method === 'saveDraft') { draft.revision = result.revision; savedVersion = sentVersion; showRevision(); }
 					notice(feedback, success, false);
 				}
 			} catch (e) {
 				if (life.alive) {
 					notice(feedback, e.message, true);
+					const d = e.diagnostic;
+					if (d && (method === 'saveDraft' || method === 'apply')) {
+						const current = editor.version?.() || 0;
+						if (editor.locate && current === (method === 'saveDraft' ? sentVersion : savedVersion))
+							editor.locate(d, e.message);
+						else if (!editor.locate || method === 'apply') {
+							const q = new URLSearchParams({ revision: draft.revision, directive: [d.siteIndex, d.pathIndex, ...d.rowPath].join(',') });
+							feedback.append(' ', E('a', { href: L.url('admin/services/nginx-webui/sites') + '?' + q,
+								target: '_blank', rel: 'noopener' }, [_('Review this directive in the saved revision.')]));
+						}
+					}
 					if (e.code === 'conflict') feedback.appendChild(E('p', {}, [
 						_('Your input is unchanged. Compare the latest draft in a new tab and re-enter the changes you want there.'), ' ',
 						E('a', { href: location.pathname, target: '_blank', rel: 'noopener' }, [_('Open latest draft')]) ]));

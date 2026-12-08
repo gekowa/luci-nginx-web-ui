@@ -534,18 +534,6 @@ msgstr "请检查标出的字段。"
 msgid "Remove"
 msgstr "移除"
 
-msgid "Parameter name"
-msgstr "参数名称"
-
-msgid "Value"
-msgstr "值"
-
-msgid "Add parameter"
-msgstr "添加参数"
-
-msgid "Unsupported, duplicate or invalid parameter."
-msgstr "参数不受支持、重复或值无效。"
-
 msgid "Select a listen address"
 msgstr "请选择监听地址"
 
@@ -701,3 +689,75 @@ msgstr "站点 %s，默认设置，第 %s 行"
 
 msgid "Site %s, path %s, row %s"
 msgstr "站点 %s，路径 %s，第 %s 行"
+
+msgid "Enter the header name, then its value. Set Host with Host parameter; Upgrade and Connection with WebSocket. Forwarding identity headers are managed."
+msgstr "依次填写请求头名和值。Host 请用「Host 参数」，Upgrade 和 Connection 请用「WebSocket」。转发身份标头由插件管理。"
+
+msgid "Set the destination with Upstream protocol, Upstream host and Upstream port."
+msgstr "目标服务请使用「上游协议」「上游主机」和「上游端口」设置。"
+
+msgid "Set upstream identity with Upstream protocol and TLS verification name. The proxy manages its trust store."
+msgstr "请使用「上游协议」和「TLS 校验域名」设置上游身份；信任库由代理管理。"
+
+msgid "Configure logging under Proxy settings. Custom log destinations are restricted."
+msgstr "请在「代理设置」中设置日志。不能自定义日志目标。"
+
+msgid "Use Path configuration for business routes. A nested location must remain inside its owning path."
+msgstr "业务路由请使用「路径配置」。嵌套 location 不得超出所属路径。"
+
+msgid "Custom configuration files and filesystem paths are restricted. Use a managed upstream instead."
+msgstr "不能引用任意配置文件或文件系统路径；请使用受管上游。"
+
+msgid "Use WebSocket in the path settings for protocol upgrades."
+msgstr "需要协议升级时，请在路径设置中启用 WebSocket。"
+
+msgid "Official location directives. Availability depends on the installed Nginx and its modules."
+msgstr "下列指令来自官方 location 目录。实际可用性取决于本机 Nginx 及其模块。"
+
+msgid "Enter arguments in order. Quote an argument containing spaces; do not add a semicolon or braces."
+msgstr "按顺序输入参数，含空格的单个参数用引号包围；不要添加结尾分号或块的大括号。"
+
+msgid "Row %s"
+msgstr "第 %s 行"
+
+msgid "MIME type"
+msgstr "MIME 类型"
+
+msgid "Extensions"
+msgstr "扩展名"
+
+msgid "Enter one or more extensions in order, separated by spaces."
+msgstr "依次填写一个或多个扩展名，以空格分隔。"
+
+msgid "Official documentation"
+msgstr "官方文档"
+
+msgid "Arguments"
+msgstr "参数"
+
+msgid "Choose a directive for this context."
+msgstr "请为当前上下文选择一条指令。"
+
+msgid "Directive"
+msgstr "指令"
+
+msgid "Filter directive names"
+msgstr "筛选指令名称"
+
+msgid "Move up"
+msgstr "上移"
+
+msgid "Move down"
+msgstr "下移"
+
+msgid "Add MIME entry"
+msgstr "添加 MIME 映射"
+
+msgid "Add directive"
+msgstr "添加指令"
+
+msgid "Review this directive in the saved revision."
+msgstr "查看已保存修订版中的这条指令。"
+
+msgid "Last failed deployment (may refer to an older draft):"
+msgstr "上次部署失败（可能对应较早的草稿）："

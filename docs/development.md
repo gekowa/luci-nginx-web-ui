@@ -47,6 +47,8 @@ OPENWRT_SDK=/path/to/openwrt-sdk sh tests/openwrt/package.sh
 
 目标脚本需要 `ALLOW_DISPOSABLE_OPENWRT=yes`、固定 SSH 主机密钥的 `TEST_TRANSPORT`、独立取得的 `TEST_BOOT_ID` 等保护条件。具体参数以脚本为准。不要把单元测试、私有 CA 或 CI 构建成功描述为公网签发、实机安装或 WAN 可达的证明。
 
+验证 location 指令时，用已安装的 LuCI 从固定下拉框选取名称；在已认证的页面保存后核对 `getDraft` 内有序的 `{name,value,children?}`，再应用并分别请求站点根路径、覆盖路径及第二个站点。`traffic.sh` 的上游只回显专用测试头 `X-Scheme`、`X-Fixture`。只读详情不能改动行或提交。核对可定位错误的当前操作坐标，不从历史状态或 Nginx 文本猜测行号；单看草稿、生成文件或 `nginx -t` 都不能证明请求到达了正确的上游。
+
 ## 发布
 
 1. 同时更新两个包配方中的 `PKG_VERSION` 和 `PKG_RELEASE`。核对 README 的安装示例、截图和适用固件；不要提交 `dist/` 或开发者的私有路由器数据。

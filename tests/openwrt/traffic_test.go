@@ -111,6 +111,11 @@ func TestPackagedTraffic(t *testing.T) {
 				}
 				return
 			}
+			if strings.HasSuffix(r.URL.Path, "/headers") || r.URL.Path == "/long" {
+				// Only these two synthetic fixture headers may be observed.
+				fmt.Fprintf(w, "%s:%s:%s", label, strings.Join(r.Header.Values("X-Scheme"), "|"), strings.Join(r.Header.Values("X-Fixture"), "|"))
+				return
+			}
 			fmt.Fprint(w, label+":"+r.URL.RequestURI())
 		}))
 	}
@@ -210,6 +215,17 @@ func TestPackagedTraffic(t *testing.T) {
 			t.Fatalf("TLS %s%s: %d %q", v.name, v.path, code, body)
 		}
 	}
+	for _, probe := range []struct{ host, path, want string }{
+		{names[0], "/headers", "A:https:second header"},
+		{names[0], "/long", "A:https:second header"}, // generated exact sibling for /long/
+		{names[0], "/long/headers", "B:path:second header"},
+		{names[1], "/headers", "B::"},
+	} {
+		if code, body := get(probe.host, probe.host, probe.path); code != 200 || body != probe.want {
+			t.Fatal("unexpected origin header projection for", probe.host, probe.path)
+		}
+	}
+	t.Log("origin observed X-Scheme https at root, path override, second header inherited, neither header on beta")
 	// Use an intentionally unknown SNI but verify only whether the peer rejects the
 	// handshake; local hostname verification must not generate a false positive.
 	c, e := tls.Dial("tcp4", "127.0.0.1:443", &tls.Config{ServerName: "unknown.test", InsecureSkipVerify: true})

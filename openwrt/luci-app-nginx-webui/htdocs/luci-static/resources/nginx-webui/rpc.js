@@ -37,6 +37,18 @@ function directiveLocation(d, code) {
 	return { siteIndex: d.siteIndex, pathIndex: d.pathIndex, rowPath: d.rowPath, code: code };
 }
 
+function diagnosticText(at, description) {
+	const row = at.rowPath.map(n => n + 1).join('.');
+	return description + ' — ' + (at.pathIndex < 0
+		? _('Site %s, defaults, row %s').format(at.siteIndex + 1, row)
+		: _('Site %s, path %s, row %s').format(at.siteIndex + 1, at.pathIndex + 1, row));
+}
+function lastError(status) {
+	const description = directiveMessage(status.lastError);
+	const at = description && directiveLocation(status.lastDiagnostic, status.lastError);
+	return at ? _('Last failed deployment (may refer to an older draft):') + ' ' + diagnosticText(at, description) : status.lastError;
+}
+
 // Only importCert can stage an imported production version before failing
 // deployment. Its repository version has a nonzero counter and a digest.
 function stagedImport(result) {
@@ -59,12 +71,7 @@ async function call(name, args) {
 			at = description && directiveLocation(result.diagnostic, code);
 			message = (at && description) || _('Nginx rejected the candidate configuration.');
 			errorCode = at ? at.code : 'candidate-rejected';
-			if (at && name !== 'importCert') {
-				const row = at.rowPath.map(n => n + 1).join('.');
-				message += ' — ' + (at.pathIndex < 0
-					? _('Site %s, defaults, row %s').format(at.siteIndex + 1, row)
-					: _('Site %s, path %s, row %s').format(at.siteIndex + 1, at.pathIndex + 1, row));
-			}
+			if (at && name !== 'importCert') message = diagnosticText(at, description);
 		} else {
 			message = result && result.message || _('No confirmation from the manager. Refresh before retrying.');
 			if (name === 'removeCert' && result && result.sites && result.sites.length) message += ' — ' + result.sites.join(', ');
@@ -118,4 +125,4 @@ async function catalogue(alive) {
 	}
 }
 
-return baseclass.extend({ call: call, writable: writable, catalogue: catalogue });
+return baseclass.extend({ call: call, writable: writable, catalogue: catalogue, lastError });
