@@ -11,7 +11,7 @@ const env = process.env, origin = env.TEST_UI_URL;
 assert.match(origin, /^http:\/\/127\.0\.0\.1:\d{1,5}$/);
 assert.equal(env.ALLOW_DISPOSABLE_OPENWRT, 'yes');
 assert.match(env.TEST_BOOT_ID, /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
-const base = origin + '/cgi-bin/luci/admin/services/nginx-webui/';
+const base = new URL('/cgi-bin/luci/admin/services/nginx-webui/',origin).href;
 const actual = (method, args = {}) => JSON.parse(execFileSync(env.TEST_TRANSPORT, [
   `[ "$(cat /proc/sys/kernel/random/boot_id)" = '${env.TEST_BOOT_ID}' ] && /usr/libexec/rpcd/nginx-webui call ${method}`
 ], { input:JSON.stringify(args), stdio: ['pipe', 'pipe', 'ignore'] }));
@@ -40,7 +40,7 @@ async function withBrowser(role, run) {
     const id=++seq; pending.set(id,{resolve,reject}); child.stdio[3].write(JSON.stringify({id, method,params,sessionId:sid})+'\0');
   });
   let rejectDiscovery=false, discoveryRequests=0;
-  let pauseCatalogue;
+  let pauseRequest;
   let logReads, heldLog;
   function inspectRPC({requestId,networkId,request}) {
     let calls=[];
@@ -58,8 +58,8 @@ async function withBrowser(role, run) {
     if(delay)return;
     const discovery=calls.some(c=>c?.method==='call' && c.params?.[1]==='nginx-webui' && c.params[2]==='addressChoices');
     if(discovery)discoveryRequests++;
-    if(pauseCatalogue && calls.some(c=>c?.method==='call' && c.params?.[1]==='nginx-webui' && c.params[2]==='listCerts')){
-      const paused=pauseCatalogue;pauseCatalogue=null;paused(requestId);return;
+    if(pauseRequest && calls.some(c=>c?.method==='call' && c.params?.[1]==='nginx-webui' && c.params[2]===pauseRequest.method)){
+      const {capture}=pauseRequest;pauseRequest=null;capture(requestId);return;
     }
     return discovery && rejectDiscovery ? send('Fetch.failRequest',{requestId,errorReason:'Failed'}) : send('Fetch.continueRequest',{requestId});
   }
@@ -81,7 +81,7 @@ async function withBrowser(role, run) {
     const language=lang=>send('Network.setUserAgentOverride',{userAgent:ua.userAgent,acceptLanguage:lang});await language('en-US');
     const ev=async expression=>{const v=await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(v.exceptionDetails)throw Error('Page evaluation failed');return v.result.value;};
     const wait=async expr=>{const end=Date.now()+45000; do{try{const result=await ev(expr);if(result)return result;}catch{}await sleep(140);}while(Date.now()<end);throw Error('Timed out waiting for '+expr);};
-    const go=async path=>{await send('Page.navigate',{url:pageBase+path});await wait(`location.href===${JSON.stringify(pageBase+path)} && document.readyState==='complete'`);};
+    const go=async path=>{const url=new URL(pageBase+path).href;await send('Page.navigate',{url});await wait(`location.href===${JSON.stringify(url)} && document.readyState==='complete'`);};
     const viewport=(width,height)=>send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});
     const hitPoint=async expr=>{
       const target=`(()=>{const x=${expr};return x?.type==='checkbox'?(x.labels[0]||x):x})()`;
@@ -176,17 +176,17 @@ async function withBrowser(role, run) {
         return {captured,release};
       }};
     }
-    async function interceptCatalogue(timeoutMs=8000){
+    async function interceptRPC(method,timeoutMs=8000){
       await observeDiscovery();
-      assert.ok(!pauseCatalogue,'catalogue interceptor already waiting');
+      assert.ok(!pauseRequest,'RPC interceptor already waiting');
       const outcome=Promise.withResolvers();
       let held, fail;
       function capture(requestId){held=requestId;if(fail!==undefined)finish(null);}
-      function browserClosed(){held=null;finish(Error('Chromium closed before catalogue interception completed'));}
+      function browserClosed(){held=null;finish(Error('Chromium closed before RPC interception completed'));}
       function finish(error){
         clearTimeout(timer);
         child.off('close',browserClosed);
-        if(pauseCatalogue===capture)pauseCatalogue=null;
+        if(pauseRequest?.capture===capture)pauseRequest=null;
         if(!held){outcome.resolve(error);return;}
         const requestId=held;held=null;
         // An abandoned hold must let the browser continue. Store the outcome
@@ -194,9 +194,9 @@ async function withBrowser(role, run) {
         const reply=!error && fail ? send('Fetch.failRequest',{requestId,errorReason:'Failed'}) : send('Fetch.continueRequest',{requestId});
         reply.then(()=>outcome.resolve(error),outcome.resolve);
       }
-      const timer=setTimeout(()=>finish(Error(held ? 'Timed out releasing catalogue request' : 'Timed out waiting for catalogue request')),timeoutMs);
+      const timer=setTimeout(()=>finish(Error((held ? 'Timed out releasing ' : 'Timed out waiting for ')+method)),timeoutMs);
       child.once('close',browserClosed);
-      pauseCatalogue=capture;
+      pauseRequest={method,capture};
       return async (rejectRequest=false)=>{
         fail ??= rejectRequest;
         if(held)finish(null);
@@ -223,19 +223,23 @@ async function withBrowser(role, run) {
     }
     const blockDiscovery=async blocked=>{rejectDiscovery=blocked;await (blocked?observeDiscovery():send('Fetch.disable'));};
     await click(button('Log in'));await wait(firewall?button('Add'):text('Editing draft revision'));
-    await run({go,ev,field,click,key,hitPoint,viewport,wait,language,select,confirmClick,checkCleared,interceptCatalogue,inspectRefresh,blockDiscovery,observeDiscovery,observeLogs,discoveryCount:()=>discoveryRequests,accessible});
+    await run({go,ev,field,click,key,hitPoint,viewport,wait,language,select,confirmClick,checkCleared,interceptRPC,inspectRefresh,blockDiscovery,observeDiscovery,observeLogs,discoveryCount:()=>discoveryRequests,accessible});
   } finally {try {if(driver)driver('close');} finally {child.kill('SIGTERM');await closed;rmSync(dir,{recursive:true,force:true});}}
 }
 
 // The search text narrows a fixed native list; it is never a directive value.
 const directiveRow = path => `document.querySelector('.modal [data-directive-row="${path}"]')`;
-async function directive({click,ev,wait,field}, owner, path, name, args) {
+async function directive({click,ev,wait,field,key}, owner, path, name, args) {
   await click(`(${owner}).querySelector(':scope > button.cbi-button-add')`);
   const row=directiveRow(path), search=`(${row}).querySelector('input[type="text"]')`;
   await field(search,name);
   const picker=`(${row}).querySelector('.cbi-dropdown')`;
   assert.ok(await ev(`!(${picker}).hasAttribute('multiple') && !(${picker}).querySelector('.create-item-input')`));
-  await click(picker);await click(`(${picker}).querySelector('ul:not(.preview) li[data-value="${name}"]')`);
+  await click(picker);
+  // The filtered list can still overflow (e.g. gzip). Select through LuCI's
+  // keyboard handler rather than clicking a transient, clipped rectangle.
+  const item=`(${picker}).querySelector('ul.dropdown li[data-value="${name}"][tabindex="0"]')`;
+  await wait(item);await ev(`(${item}).focus()`);await key('Enter',{windowsVirtualKeyCode:13});
   await wait(`(${row}).querySelector('a[href$="#${name}"]')`);
   if(args !== null)await field(`(${row}).querySelector('input[id$=".value"]')`,args);
 }
@@ -313,12 +317,12 @@ async function certificateSelection() {
       assert.ok(r.ok && r.id,'synthetic certificate import failed');
     }
     const before = actual('getDraft');
-    await withBrowser('OPERATOR',async({go,ev,wait,click,key:press,field,select,confirmClick,checkCleared,interceptCatalogue,inspectRefresh,observeLogs,viewport})=>{
+    await withBrowser('OPERATOR',async({go,ev,wait,click,key:press,field,select,confirmClick,checkCleared,interceptRPC,inspectRefresh,observeLogs,viewport})=>{
       // Settings never requests listCerts. A missing trigger must fail and
       // disarm itself; the subsequent real catalogue read must pass through.
-      const noRequest=await interceptCatalogue(20);
+      const noRequest=await interceptRPC('listCerts',20);
       await assert.rejects(Promise.race([noRequest(), sleep(1000).then(()=>{throw Error('Interception did not settle');})]),
-        /Timed out waiting for catalogue request/);
+        /Timed out waiting for listCerts/);
       await go('certificates');await wait(`!!document.querySelector('#view table')`);
       // A pending policy has no real leaf. Exercise its display/eligibility
       // contract without sending a DNS request or creating an ACME order.
@@ -370,7 +374,7 @@ async function certificateSelection() {
       await click(button('Confirm'));await click(button('Save draft'));await wait(text('Draft saved.'));
       const saved=actual('getDraft');
       assert.ok(saved.revision>before.revision);assert.equal(saved.config.sites.find(s=>s.id===site)?.certificateId,second);
-      const failRead=await interceptCatalogue();
+      const failRead=await interceptRPC('listCerts');
       await go('sites');await click(editSite);await click(summary('HTTPS and site parameters'));
       assert.equal(await ev(`(${picker}).value`),second);
       assert.ok(!await ev(`(${picker}).selectedOptions[0].textContent.includes('Not in current list')`),'unread is not a missing certificate');
@@ -421,7 +425,7 @@ async function certificateSelection() {
       }
       const initialCatalog=catalogIDs();
       for(const unchanged of [true,false]){
-        const release=await interceptCatalogue();
+        const release=await interceptRPC('listCerts');
         await click(button('Refresh certificate list'));await click(button('Import or replace certificate'));
         await select(target,second);
         if(!unchanged){
@@ -576,7 +580,7 @@ if(references.length)await withBrowser('OPERATOR',async({go,viewport,ev,click,hi
     }
   }
 });
-await withBrowser('OPERATOR',async({go,ev,field,click,key,wait,select,blockDiscovery,accessible})=>{
+await withBrowser('OPERATOR',async({go,ev,field,click,key,wait,select,interceptRPC,blockDiscovery,accessible})=>{
   const before=actual('getDraft'),old=actual('status');assert.ok(before.ok&&old.ok);
   const connections=before.config.basic.workerConnections===512?513:512;
   await field(input('workerConnections'),String(connections));
@@ -660,7 +664,7 @@ await withBrowser('OPERATOR',async({go,ev,field,click,key,wait,select,blockDisco
       await click(summary('HTTPS and site parameters'));await flag('HTTPS listener');await select(control('Certificate'),id);
       if(name==='alpha'){await flag('Redirect HTTP to HTTPS');await listener('Redirect listen IP',chosenIP);await edit('Redirect listen port',28080);}
       if(name==='alpha'){
-        const tools={click,ev,wait,field};
+        const tools={click,ev,wait,field,key};
         await directive(tools,siteDirectives,'0','proxy_set_header','X-Scheme https');
         assert.equal(await ev(`(${directiveRow('0')}).querySelector('a').href`),'https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_set_header');
         assert.ok(await ev(`(${directiveRow('0')}).innerText.includes('proxy_set_header field value;')`));
@@ -674,7 +678,7 @@ await withBrowser('OPERATOR',async({go,ev,field,click,key,wait,select,blockDisco
       await upstream(routes[0][1]);await click(button('Path configuration'));
       for(const [prefix,port] of routes.slice(1)){
         await click(button('Add path route'));await edit('Path prefix',prefix);await upstream(port);
-        await directive({click,ev,wait,field},siteDirectives,'0','proxy_set_header','x-scheme path');await click(button('Confirm'));
+        await directive({click,ev,wait,field,key},siteDirectives,'0','proxy_set_header','x-scheme path');await click(button('Confirm'));
       }
       await click(button('Confirm'));
     }
@@ -689,17 +693,43 @@ await withBrowser('OPERATOR',async({go,ev,field,click,key,wait,select,blockDisco
     await click(button('Edit'));await click(summary('HTTPS and site parameters'));
     assert.equal(await ev(`(${control('Extensions')}).value`),'fixture other');await click(button('Cancel'));
     // Save errors must target the attempted draft, including unsaved nested rows.
-    const tools={click,ev,wait,field};
+    const tools={click,ev,wait,field,key};
     const parentEdit=async()=>{await click(button('Edit'));await click(summary('HTTPS and site parameters'));};
+    await parentEdit();
+    const firstPicker=`(${directiveRow('0')}).querySelector('.cbi-dropdown')`;
+    const countChoices=()=>ev(`(${firstPicker}).querySelectorAll('ul li[data-value]').length`);
+    const closedCount=await countChoices();
+    await ev(`(${firstPicker}).focus()`);await key('Tab',{windowsVirtualKeyCode:9});
+    assert.equal(await countChoices(),closedCount,'Tab traversing a closed picker populated its menu');
+    await ev(`(${firstPicker}).focus()`);await key('ArrowDown',{windowsVirtualKeyCode:40});
+    await wait(`(${firstPicker}).hasAttribute('open') && (${firstPicker}).querySelector('ul.dropdown li[data-value="gzip"]')`);
+    await key('Escape',{windowsVirtualKeyCode:27});
+    await directive(tools,siteDirectives,'3','gzip',null);
+    const argumentAt=i=>`(${directiveRow(String(i))}).querySelector(':is(select,input)[id$=".value"]')`;
+    assert.equal(await ev(`(${argumentAt(3)}).value`),'on');
+    await directive(tools,siteDirectives,'4','grpc_ssl_trusted_certificate',null);
+    assert.deepEqual(await ev(`Array.from((${argumentAt(4)}).options,o=>o.value)`),['@system-ca']);
+    await directive(tools,siteDirectives,'5','proxy_ssl_protocols',null);await click(button('Confirm'));
+    assert.ok(await ev(`document.activeElement===(${argumentAt(5)})`),'empty TLS protocol list must be rejected at Confirm');
+    await field(argumentAt(5),'TLSv1.2');await click(button('Confirm'));await save();
+    assert.deepEqual(actual('getDraft').config.sites[0].extraParams.slice(3),[
+      {name:'gzip',value:'on'},{name:'grpc_ssl_trusted_certificate',value:'@system-ca'},{name:'proxy_ssl_protocols',value:'TLSv1.2'}]);
+    await parentEdit();for(const i of ['5','4','3'])await click(`(${directiveRow(i)}).querySelector(':scope > .cbi-button-remove')`);
+    await click(button('Confirm'));await save();
     const confirm=()=>click(button('Confirm'));
     const rowError=async(path,reason)=>{
       const target=directiveRow(path);
       await wait(`document.activeElement===(${target}) && (${target}).querySelector(':scope > [role="alert"]').textContent.includes(${JSON.stringify(reason)})`);
       assert.ok(!await ev(`(${target}).querySelector(':scope > [role="alert"]').textContent.includes('fixture-marker')`));
     };
+    async function pendingAction(method,label){
+      const release=await interceptRPC(method);await click(button(label));
+      try {assert.ok(!await accessible('Edit','button'),'an overlapping site editor was available during '+method);}
+      finally {await release();}
+    }
     const revision=actual('getDraft').revision;
     await parentEdit();await directive(tools,siteDirectives,'3','proxy_set_header','x-SCHEME fixture-marker');await confirm();
-    await click(button('Save draft'));await rowError('3','Site 1, defaults, row 4');assert.equal(actual('getDraft').revision,revision);
+    await pendingAction('saveDraft','Save draft');await rowError('3','Site 1, defaults, row 4');assert.equal(actual('getDraft').revision,revision);
     await field(`(${directiveRow('3')}).querySelector('input[id$=".value"]')`,'Host fixture-marker');await confirm();
     await click(button('Save draft'));await rowError('3','managed setting');await click(`(${directiveRow('3')}).querySelector(':scope > .cbi-button-remove')`);
     await confirm();await save();
@@ -711,8 +741,9 @@ await withBrowser('OPERATOR',async({go,ev,field,click,key,wait,select,blockDisco
     await directive(tools,children,'1.0','include','fixture-marker');await confirm();await confirm();
     await click(button('Save draft'));await rowError('1.0','Site 1, path 2, row 2.1');await rowError('1.0','restricted resource');
     await click(`(${directiveRow('1')}).querySelector(':scope > .cbi-button-remove')`);
-    await directive(tools,siteDirectives,'1','image_filter','test');await confirm();await confirm();await save();
-    await click(button('Apply saved revision'));await rowError('1','required module is unavailable');
+    const [missing,argument]=env.TEST_MISSING_FORM.split(' ');
+    await directive(tools,siteDirectives,'1',missing,argument);await confirm();await confirm();await save();
+    await pendingAction('apply','Apply saved revision');await rowError('1','required module is unavailable');
     assert.deepEqual(actual('status').lastDiagnostic,{siteIndex:0,pathIndex:1,rowPath:[1],code:'module-unavailable'});
     assert.equal(actual('status').activeGeneration,old.activeGeneration);
     await click(`(${directiveRow('1')}).querySelector(':scope > .cbi-button-remove')`);await confirm();await confirm();
@@ -722,7 +753,7 @@ await withBrowser('OPERATOR',async({go,ev,field,click,key,wait,select,blockDisco
     assert.deepEqual([...diagURL.searchParams],[['revision',String(actual('getDraft').revision)],['directive','0,1,1']]);
     assert.ok(!await ev("!!document.querySelector('body.modal-overlay-active')"));
     await withBrowser('READER',async({go,wait,ev})=>{
-      await go('sites'+diagURL.search);await wait(`document.activeElement===(${directiveRow('1')}) && (${directiveRow('1')}).innerText.includes('image_filter')`);
+      await go('sites'+diagURL.search);await wait(`document.activeElement===(${directiveRow('1')}) && (${directiveRow('1')}).innerText.includes(${JSON.stringify(missing)})`);
       assert.ok(!await ev(`(${siteDirectives}).querySelector('button, .cbi-dropdown,input:not(:disabled)')`));
     });
     await save();
@@ -730,7 +761,7 @@ await withBrowser('OPERATOR',async({go,ev,field,click,key,wait,select,blockDisco
     await go('sites'+diagURL.search);await wait(button('Edit'));await wait(text('Last failed deployment (may refer to an older draft):'));
     assert.ok(!await ev("!!document.querySelector('body.modal-overlay-active')"));
     assert.deepEqual(actual('getDraft').config.sites,sites);
-    console.log('Save located duplicate, managed Host and nested resource; Apply located missing image filter without changing the active generation.');
+    console.log('Save located duplicate, managed Host and nested resource; Apply located preflighted missing directive',missing,'without changing the active generation.');
     await go('streams');
     for(const proto of ['tcp','udp']) {
       await click(button('Add Stream rule'));await edit('Rule ID',proto);await flag('Enabled');

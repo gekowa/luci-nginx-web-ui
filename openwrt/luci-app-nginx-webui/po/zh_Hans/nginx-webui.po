@@ -761,3 +761,6 @@ msgstr "查看已保存修订版中的这条指令。"
 
 msgid "Last failed deployment (may refer to an older draft):"
 msgstr "上次部署失败（可能对应较早的草稿）："
+
+msgid "The proxy permits only the managed value shown here."
+msgstr "代理只允许此处列出的受管值。"

@@ -46,7 +46,7 @@ const source = require('fs').readFileSync(0, 'utf8');
 const api = new Function('baseclass', source)({ extend: obj => obj });
 process.stdout.write(JSON.stringify({
   docsCommit: api.docsCommit, targetVersion: api.targetVersion, fingerprint: api.fingerprint,
-  definitions: api.definitions, candidates: api.candidates.map(spec => spec.name)
+  definitions: api.definitions, candidates: api.candidates.map(spec => spec.name), formHints: api.formHints
 }));`
 	// Read in the Go test process so Go's result cache tracks the JS input.
 	source, err := os.ReadFile(module)
@@ -64,6 +64,10 @@ process.stdout.write(JSON.stringify({
 		Candidates                []string
 		Fingerprint               string
 		Definitions               []Spec
+		FormHints                 map[string]struct {
+			Empty   bool
+			Choices []string
+		}
 	}
 	if err = json.Unmarshal(payload, &js); err != nil {
 		t.Fatal(err)
@@ -85,6 +89,18 @@ process.stdout.write(JSON.stringify({
 		}
 		prev = s.Name
 		candidates = append(candidates, s.Name)
+		hint := js.FormHints[s.Name]
+		if _, err := Check(Location, s.Name, ""); hint.Empty != (err == nil) {
+			t.Fatalf("form empty-argument hint disagrees with policy for %s", s.Name)
+		}
+		for _, value := range hint.Choices {
+			if _, err := Check(Location, s.Name, value); err != nil {
+				t.Fatalf("form offers an invalid managed value for %s", s.Name)
+			}
+		}
+		if st, err := Check(Location, s.Name, "@system-ca"); err == nil && len(st.Args) == 1 && st.Args[0].Kind == "public-ca" && !reflect.DeepEqual(hint.Choices, []string{"@system-ca"}) {
+			t.Fatalf("form does not expose the managed CA reference for %s", s.Name)
+		}
 		modules[s.Module] = true
 		if s.TargetLocation {
 			matches++

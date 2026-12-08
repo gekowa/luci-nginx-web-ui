@@ -145,6 +145,9 @@ async function draftPage(title, build, controls) {
 		if (!write) return;
 		bar.appendChild(button(label, async () => {
 			bar.disabled = true;
+			// Do not start a second site transaction before a pending Save/Apply
+			// resolves: its diagnostic may need to open the original rejected row.
+			if (editor?.locate) editor.node.inert = true;
 			notice(feedback, '', false);
 			const sentVersion = editor?.version?.() || 0;
 			try {
@@ -172,6 +175,7 @@ async function draftPage(title, build, controls) {
 						E('a', { href: location.pathname, target: '_blank', rel: 'noopener' }, [_('Open latest draft')]) ]));
 				}
 			} finally {
+				if (editor?.locate) editor.node.inert = false;
 				bar.disabled = false;
 				if (life.alive) refresh();
 			}

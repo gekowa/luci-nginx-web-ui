@@ -39,7 +39,9 @@ function namePicker(p, definitions, changed) {
 		el.setAttribute('role', 'combobox'); el.setAttribute('aria-labelledby', id); el.setAttribute('aria-expanded', 'false');
 		new MutationObserver(() => el.setAttribute('aria-expanded', String(el.hasAttribute('open'))))
 			.observe(el, { attributes: true, attributeFilter: ['open'] });
-		function populate() {
+		function populate(event) {
+			// LuCI 23.05 opens a closed Dropdown on arrow keys, not on Tab.
+			if (event.type === 'keydown' && !['ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown'].includes(event.key)) return;
 			const query = (search.query || '').trim().toLowerCase(), names = [];
 			for (const name of definitions.keys()) if (name.includes(query) && name !== p.name) names.push(name);
 			widget.addChoices(names, {});
@@ -86,9 +88,12 @@ function editParams(rows, writable) {
 							E('div', {}, [guidance(def.name)])
 						]));
 						if (syntax.some(s => s.args)) {
-							const flag = syntax.length === 1 && syntax[0].args === 'on | off';
-							f.field('value', _('Arguments'), { choices: flag ? ['', 'on', 'off'] : undefined,
-								optional: syntax.some(s => !s.args || /^\[.*\]$/.test(s.args)) });
+							const hint = catalog.formHints[p.name], fixed = hint?.choices ||
+								(syntax.length === 1 && syntax[0].args === 'on | off' ? ['on', 'off'] : undefined);
+							// A required ui.Select displays its first choice immediately.
+							if (fixed && !p.value) p.value = fixed[0];
+							f.field('value', _('Arguments'), { choices: fixed, optional: !!hint?.empty,
+								help: hint?.choices ? _('The proxy permits only the managed value shown here.') : undefined });
 						}
 						if (block) {
 							child = level(p.children ||= [], p.name === 'if' ? 'if in location' : p.name, path);

@@ -13,6 +13,9 @@ resolve_ipks "$CURRENT_DIST"
 # No earlier confirmed selection (even if disabled), private data, or app
 # installation may be replaced. A fresh test mount contains every generated key.
 remote 'test -z "$(uci -q get uhttpd.main.listen_https || :)"; for p in /etc/nginx-webui /var/run/nginx-webui /usr/sbin/nginx-webui /usr/libexec/rpcd/nginx-webui; do test ! -e "$p" || exit 2; test ! -L "$p" || exit 2; done; test -z "$(opkg list-installed nginx-webui)$(opkg list-installed luci-app-nginx-webui)"'
+# Fail before installing packages or altering guest configuration. luci.sh
+# also checks the actual binary it will exercise (including source installs).
+remote "$(cat "$(dirname "$0")/absent-directive.sh")" >/dev/null
 umask 077; localdir=$(mktemp -d); tmp=$(remote 'mktemp -d /tmp/nginx-webui-traffic.XXXXXX')
 case $tmp in /tmp/nginx-webui-traffic.*) ;; *) exit 1;; esac
 cleanup() {

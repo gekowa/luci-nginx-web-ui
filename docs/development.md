@@ -49,6 +49,8 @@ OPENWRT_SDK=/path/to/openwrt-sdk sh tests/openwrt/package.sh
 
 验证 location 指令时，用已安装的 LuCI 从固定下拉框选取名称；在已认证的页面保存后核对 `getDraft` 内有序的 `{name,value,children?}`，再应用并分别请求站点根路径、覆盖路径及第二个站点。`traffic.sh` 的上游只回显专用测试头 `X-Scheme`、`X-Fixture`。只读详情不能改动行或提交。核对可定位错误的当前操作坐标，不从历史状态或 Nginx 文本猜测行号；单看草稿、生成文件或 `nginx -t` 都不能证明请求到达了正确的上游。
 
+流量测试机须已安装兼容的 Nginx。脚本在安装插件前用独立语法检查确认至少有一个可验证的缺失模块（image filter、slice 或 addition）；全部可用或结果不明确时会拒绝测试，而不是在可能成功的应用操作后猜测原因。
+
 ## 发布
 
 1. 同时更新两个包配方中的 `PKG_VERSION` 和 `PKG_RELEASE`。核对 README 的安装示例、截图和适用固件；不要提交 `dist/` 或开发者的私有路由器数据。

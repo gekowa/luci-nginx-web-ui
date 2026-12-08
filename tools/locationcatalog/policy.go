@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"go/format"
 	"luci-nginx-web-ui/internal/directive"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -38,9 +37,21 @@ func release(s string) ([3]int, bool) {
 	return v, v != [3]int{}
 }
 
+// Sparse UI hints are derived while validating the same reviewed productions.
+// They describe form shape, not which modules are installed in a live instance.
+type formHint struct {
+	Empty   bool     `json:"empty,omitempty"`
+	Choices []string `json:"choices,omitempty"`
+}
+
+type policyOutput struct {
+	backend []byte
+	hints   map[string]formHint
+}
+
 // One policy for each reviewed name. Unlike registration and display syntax,
 // these annotations are never inferred when upstream adds a command.
-func renderPolicy(specs []directive.Spec, data []byte) ([]byte, error) {
+func renderPolicy(specs []directive.Spec, data []byte) (*policyOutput, error) {
 	var groups []review
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.DisallowUnknownFields()
@@ -67,6 +78,7 @@ func renderPolicy(specs []directive.Spec, data []byte) ([]byte, error) {
 	}
 	var b bytes.Buffer
 	var forms bytes.Buffer
+	hints := make(map[string]formHint)
 	target, ok := release(targetVersion)
 	if !ok {
 		return nil, fmt.Errorf("invalid pinned target version")
@@ -85,6 +97,12 @@ func renderPolicy(specs []directive.Spec, data []byte) ([]byte, error) {
 			if err := directive.ValidatePolicySample(s, r.Grammar, *r.Sample, true); err != nil {
 				return nil, fmt.Errorf("invalid reviewed sample for %s: %w", s.Name, err)
 			}
+		}
+		hint := formHint{Empty: directive.ValidatePolicySample(s, r.Grammar, "", true) == nil}
+		switch r.Grammar {
+		case "@ca", "@offResource", "@onResource":
+			// These resource gates accept exactly the validated managed literal.
+			hint.Choices = []string{*r.Sample}
 		}
 		fmt.Fprintf(&b, "%q: {%q,%q},\n", s.Name, r.Grammar, r.Merge)
 		if len(r.Alternatives) > 0 {
@@ -110,10 +128,16 @@ func renderPolicy(specs []directive.Spec, data []byte) ([]byte, error) {
 				if err := directive.ValidatePolicySample(s, a.Grammar, a.Sample, !after); err != nil {
 					return nil, fmt.Errorf("invalid versioned sample for %s: %w", s.Name, err)
 				}
+				if !hint.Empty && directive.ValidatePolicySample(s, a.Grammar, "", !after) == nil {
+					hint.Empty = true
+				}
 				fmt.Fprintf(&forms, "{grammar:%q,since:%q,afterTarget:%t,edition:%q},", a.Grammar, a.MinVersion, after, a.Edition)
 				previous = append(previous, priorForm{a.Grammar, !after})
 			}
 			forms.WriteString("},\n")
+		}
+		if hint.Empty || len(hint.Choices) > 0 {
+			hints[s.Name] = hint
 		}
 	}
 	if len(rows) != 0 {
@@ -123,16 +147,9 @@ func renderPolicy(specs []directive.Spec, data []byte) ([]byte, error) {
 	b.WriteString("var reviewedForms=map[string][]versionedForm{\n")
 	b.Write(forms.Bytes())
 	b.WriteString("}\n")
-	return format.Source(b.Bytes())
-}
-func emitPolicy(specs []directive.Spec, check bool) error {
-	data, err := os.ReadFile("tools/locationcatalog/policy.json")
+	backend, err := format.Source(b.Bytes())
 	if err != nil {
-		return err
+		return nil, err
 	}
-	b, err := renderPolicy(specs, data)
-	if err != nil {
-		return err
-	}
-	return emit("internal/directive/policy_gen.go", b, check)
+	return &policyOutput{backend, hints}, nil
 }

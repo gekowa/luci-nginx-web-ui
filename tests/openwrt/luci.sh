@@ -7,6 +7,9 @@ set -eu
 : "${TEST_AGENT_BROWSER:?absolute agent-browser CLI for native LuCI select elements}"; [ -x "$TEST_AGENT_BROWSER" ]
 : "${TEST_OPERATOR:?}" "${TEST_READER:?}" "${TEST_OPERATOR_PASSWORD_FILE:?}" "${TEST_READER_PASSWORD_FILE:?}"
 printf '%s\n' "$TEST_UI_URL" | grep -Eq '^http://127\.0\.0\.1:[0-9]{1,5}$' || exit 2
+if [ -n "${TEST_TRAFFIC_INPUT:-}" ]; then
+  TEST_MISSING_FORM=$(remote "$(cat "$(dirname "$0")/absent-directive.sh")"); export TEST_MISSING_FORM
+fi
 # Never submit even a fixture password to a tunnel that leads somewhere else.
 file=$(remote 'mktemp /www/nginx-webui-vm-check.XXXXXX'); case $file in /www/nginx-webui-vm-check.*) ;; *) exit 1;; esac
 trap 'remote "rm -f $file"' EXIT
