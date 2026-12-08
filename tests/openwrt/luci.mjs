@@ -224,7 +224,7 @@ async function withBrowser(role, run) {
     const blockDiscovery=async blocked=>{rejectDiscovery=blocked;await (blocked?observeDiscovery():send('Fetch.disable'));};
     await click(button('Log in'));await wait(firewall?button('Add'):text('Editing draft revision'));
     await run({go,ev,field,click,key,hitPoint,viewport,wait,language,select,confirmClick,checkCleared,interceptRPC,inspectRefresh,blockDiscovery,observeDiscovery,observeLogs,discoveryCount:()=>discoveryRequests,accessible});
-  } finally {try {if(driver)driver('close');} finally {child.kill('SIGTERM');await closed;rmSync(dir,{recursive:true,force:true});}}
+  } finally {try {if(driver)driver('close');} finally {child.kill('SIGTERM');await closed;rmSync(dir,{recursive:true,force:true,maxRetries:5,retryDelay:100});}}
 }
 
 // The search text narrows a fixed native list; it is never a directive value.
