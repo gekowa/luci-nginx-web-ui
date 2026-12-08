@@ -47,7 +47,7 @@
 
 - [ ] 扩展已存在的双层取消场景：路径页关闭子弹窗后仍是路径页、触发按钮获焦、`/` 在两处内容一致；从路径页确认时快速页的无效端口可见并获焦；取消后 `actual('getDraft')` 不变。
 - [ ] 共用 `ui.showModal(title, nodes, 'cbi-modal')`。在有父容器时初始化原生组，每次打开站点默认快速页，重新挂回同一个父弹窗时不重建组。保持路径表刷新与根路径同步；校验失败先定位目标页、展开折叠区，再定位字段。删除 `switchTab` 及手写 tab 按钮。
-- [ ] 在相同桌面和窄屏视口分别打开防火墙规则及插件各编辑窗，比较外框宽度（允许 1 CSS 像素取整差异），确认按钮可达；执行 `sh tests/openwrt/luci.sh`。通过后提交 `fix(luci): use native modal sizing and site tabs`。
+- [ ] 在相同主题、视口及滚动状态下对照防火墙原生编辑窗和插件编辑窗，比较外框宽度（允许 1 CSS 像素取整差异）。窄屏下分别取需要滚动的规则窗与无需滚动的区域窗作对照；短表单不强制预留滚动条。确认按钮可达，执行 `sh tests/openwrt/luci.sh`。通过后提交 `fix(luci): use native modal sizing and site tabs`。
 
 ### Task 3: 证书以域名为主，保留稳定引用
 
