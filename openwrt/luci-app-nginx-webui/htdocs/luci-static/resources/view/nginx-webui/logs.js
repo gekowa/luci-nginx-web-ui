@@ -1,8 +1,10 @@
 'use strict';
 'require view';
+'require ui';
 'require nginx-webui.editor as editor';
 'require nginx-webui.rpc as api';
 'require nginx-webui.table as table';
+'require nginx-webui.tabs as tabs';
 const titles = { renewal: _('Certificate renewal'), access: _('Nginx access'), error: _('Nginx errors') };
 const states = { unknown: _('Unconfirmed'), pending: _('Pending'), succeeded: _('Succeeded'), failed: _('Failed') };
 return view.extend({
@@ -10,24 +12,27 @@ return view.extend({
 	handleSaveApply: null,
 	handleReset: null,
 	render: function () {
-		const life = editor.lifetime(),
-			nav = E('ul', { class: 'cbi-tabmenu', role: 'tablist' }),
-			message = E('div', { role: 'status' }),
-			list = E('div'),
-			filter = E('input', { type: 'text', maxlength: 64, placeholder: _('All certificates') }),
-			filterBox = E('label', {}, [_('Certificate ID'), ' ', filter]);
-		let source = 'renewal',
-			serial = 0;
+		const life = editor.lifetime(), panels = {};
+		let serial = 0;
 		const id = new URLSearchParams(location.search).get('certificate');
-		if (id && /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(id)) filter.value = id;
-		async function refresh() {
+		const filter = new ui.Textfield(id && /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(id) ? id : '', {
+			id: 'nw-log-certificate', maxlength: 64, placeholder: _('All certificates'),
+		});
+		const field = filter.render();
+		const filterBox = E('div', { class: 'cbi-value' }, [
+			E('label', { class: 'cbi-value-title', for: field.querySelector('input').id }, [_('Certificate ID')]),
+			E('div', { class: 'cbi-value-field' }, [field]),
+		]);
+		async function refresh(source, certificateID) {
+			if (!life.alive) return;
+			const { message, list } = panels[source];
 			const n = ++serial,
 				alive = () => n === serial && life.alive;
 			list.replaceChildren();
 			editor.notice(message, _('Loading…'), false);
 			try {
 				const args = { source, limit: 100 };
-				if (source === 'renewal' && filter.value) args.id = filter.value;
+				if (source === 'renewal' && certificateID) args.id = certificateID;
 				const r = await api.call('getLogs', args);
 				if (!alive()) return;
 				const renewal = source === 'renewal';
@@ -80,33 +85,16 @@ return view.extend({
 				if (alive()) editor.notice(message, e.message, true);
 			}
 		}
-		function select(key) {
-			source = key;
-			filterBox.hidden = key !== 'renewal';
-			for (const li of nav.children) {
-				const active = li.dataset.key === key;
-				li.className = active ? 'cbi-tab' : 'cbi-tab-disabled';
-				li.firstChild.setAttribute('aria-selected', String(active));
-			}
-			refresh();
-		}
-		for (const [key, title] of Object.entries(titles))
-			nav.append(
-				E('li', { 'data-key': key }, [
-					E('button', { type: 'button', role: 'tab', class: 'cbi-button', click: () => select(key) }, [title]),
-				])
-			);
-		filter.addEventListener('change', refresh);
-		life.resume.push(refresh);
-		select(source);
-		return E('div', {}, [
-			E('h2', {}, [_('Logs')]),
-			nav,
-			filterBox,
-			' ',
-			editor.button(_('Refresh'), refresh),
-			message,
-			list,
-		]);
+		const group = tabs.group(Object.entries(titles).map(([source, title]) => {
+			const message = E('div', { role: 'status' }), list = E('div');
+			const read = () => refresh(source, source === 'renewal' ? filter.getValue() : null);
+			panels[source] = { message, list, read };
+			const controls = E('form', { submit: ev => { ev.preventDefault(); read(); } });
+			if (source === 'renewal') controls.append(filterBox);
+			controls.append(E('button', { type: 'submit', class: 'cbi-button cbi-button-neutral' }, [_('Refresh')]));
+			return { name: source, title, body: E('div', {}, [controls, message, list]), onActive: read };
+		}), 'renewal');
+		life.resume.push(() => panels[group.node.querySelector('[data-tab-active="true"]').dataset.tab].read());
+		return E('div', {}, [E('h2', {}, [_('Logs')]), group.node]);
 	},
 });

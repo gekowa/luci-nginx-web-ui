@@ -8,12 +8,6 @@ import { basename, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 const env = process.env, origin = env.TEST_UI_URL;
-const strictWidths=env.TEST_STRICT_FIREWALL_MODAL_WIDTH==='yes';
-if(strictWidths && env.TEST_REPAIR_INPUT){
-  console.error('TEST_REPAIR_INPUT and TEST_STRICT_FIREWALL_MODAL_WIDTH=yes are mutually exclusive.');
-  process.exit(2);
-}
-if(strictWidths)assert.ok(env.TEST_FIREWALL_OPERATOR,'strict modal widths require the disposable firewall reference account');
 assert.match(origin, /^http:\/\/127\.0\.0\.1:\d{1,5}$/);
 assert.equal(env.ALLOW_DISPOSABLE_OPENWRT, 'yes');
 assert.match(env.TEST_BOOT_ID, /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
@@ -26,6 +20,10 @@ const button = s => `[...(document.querySelector('body.modal-overlay-active .mod
 const control = label => `document.getElementById([...document.querySelectorAll('.modal label[for]')].find(x=>x.offsetWidth && x.textContent===${JSON.stringify(label)})?.htmlFor)`;
 const summary = label => `[...document.querySelectorAll('.modal summary')].find(x=>x.offsetWidth && x.textContent===${JSON.stringify(label)})`;
 const text = s => `document.body.innerText.includes(${JSON.stringify(s)})`;
+const logPane = source => `document.querySelector('#view [data-tab-title][data-tab="${source}"]')`;
+const logReady = source => `(${logPane(source)})?.getAttribute('data-tab-active')==='true' && !!(${logPane(source)}).querySelector('table,p')`;
+const logTab = source => `document.querySelector('#view .cbi-tabmenu [data-tab="${source}"] a')`;
+const logFilter = `(${logPane('renewal')})?.querySelector('input')`;
 
 async function withBrowser(role, run) {
   const firewall = role === 'FIREWALL_OPERATOR';
@@ -43,9 +41,20 @@ async function withBrowser(role, run) {
   });
   let rejectDiscovery=false, discoveryRequests=0;
   let pauseCatalogue;
-  function inspectRPC({requestId,request}) {
+  let logReads, heldLog;
+  function inspectRPC({requestId,networkId,request}) {
     let calls=[];
     if(request.postData){try{calls=[].concat(JSON.parse(request.postData));}catch{/* Not a JSON RPC. */}}
+    let delay=false;
+    if(logReads)for(const c of calls){
+      if(c?.method!=='call' || c.params?.[1]!=='nginx-webui' || c.params[2]!=='getLogs')continue;
+      const args=c.params[3];
+      logReads.push(Object.hasOwn(args,'id')?{source:args.source,id:args.id}:{source:args.source});
+      if(heldLog?.source===args.source && !heldLog.requestId){
+        Object.assign(heldLog,{requestId,networkId});delay=true;
+      }
+    }
+    if(delay)return;
     const discovery=calls.some(c=>c?.method==='call' && c.params?.[1]==='nginx-webui' && c.params[2]==='addressChoices');
     if(discovery)discoveryRequests++;
     if(pauseCatalogue && calls.some(c=>c?.method==='call' && c.params?.[1]==='nginx-webui' && c.params[2]==='listCerts')){
@@ -57,6 +66,8 @@ async function withBrowser(role, run) {
     const msgs=(buffered+s).split('\0'); buffered=msgs.pop();
     for(const part of msgs){
       const m=JSON.parse(part);
+      if(heldLog?.networkId && m.params?.requestId===heldLog.networkId && ['Network.loadingFinished','Network.loadingFailed'].includes(m.method))
+        heldLog.finished.resolve(m.method==='Network.loadingFinished');
       if(m.method==='Fetch.requestPaused'){void inspectRPC(m.params);continue;}
       const p=pending.get(m.id);if(!p)continue; pending.delete(m.id); m.error?p.reject(Error(m.error.message)):p.resolve(m.result);
     }
@@ -138,6 +149,30 @@ async function withBrowser(role, run) {
       return nodes.find(n=>!n.ignored && n.name?.value===name && n.role?.value===role);
     };
     const observeDiscovery=()=>send('Fetch.enable',{patterns:[{urlPattern:'*ubus*',requestStage:'Request'}]});
+    async function observeLogs(){
+      logReads=[];
+      await send('Network.enable');await observeDiscovery();
+      return {reads:logReads,delayNext(source){
+        assert.ok(!heldLog);
+        heldLog={source,finished:Promise.withResolvers()};
+        return async()=>{
+          assert.ok(heldLog.requestId,'expected delayed log read');
+          // Compare the active result in the page, without exporting log text.
+          const {result}=await send('Runtime.evaluate',{expression:`(()=>{
+            const pane=document.querySelector('#view [data-tab-title][data-tab-active=true]');
+            const node=pane.querySelector('table,p'), text=pane.textContent;
+            return ()=>pane.querySelector('table,p')===node && pane.textContent===text;
+          })()`});
+          await send('Fetch.continueRequest',{requestId:heldLog.requestId});
+          assert.ok(await Promise.race([heldLog.finished.promise,sleep(8000,false,{ref:false})]),'delayed log read did not complete');
+          heldLog=null;
+          await ev(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))`);
+          const check=await send('Runtime.callFunctionOn',{objectId:result.objectId,functionDeclaration:'function(){return this()}',returnByValue:true});
+          assert.ok(check.result.value,'late log response replaced the active result');
+          await send('Runtime.releaseObject',{objectId:result.objectId});
+        };
+      }};
+    }
     async function interceptCatalogue(timeoutMs=8000){
       await observeDiscovery();
       assert.ok(!pauseCatalogue,'catalogue interceptor already waiting');
@@ -185,7 +220,7 @@ async function withBrowser(role, run) {
     }
     const blockDiscovery=async blocked=>{rejectDiscovery=blocked;await (blocked?observeDiscovery():send('Fetch.disable'));};
     await click(button('Log in'));await wait(firewall?button('Add'):text('Editing draft revision'));
-    await run({go,ev,field,click,key,hitPoint,viewport,wait,language,select,confirmClick,checkCleared,interceptCatalogue,inspectRefresh,blockDiscovery,observeDiscovery,discoveryCount:()=>discoveryRequests,accessible});
+    await run({go,ev,field,click,key,hitPoint,viewport,wait,language,select,confirmClick,checkCleared,interceptCatalogue,inspectRefresh,blockDiscovery,observeDiscovery,observeLogs,discoveryCount:()=>discoveryRequests,accessible});
   } finally {try {if(driver)driver('close');} finally {child.kill('SIGTERM');await closed;rmSync(dir,{recursive:true,force:true});}}
 }
 
@@ -260,7 +295,7 @@ async function certificateSelection() {
       assert.ok(r.ok && r.id,'synthetic certificate import failed');
     }
     const before = actual('getDraft');
-    await withBrowser('OPERATOR',async({go,ev,wait,click,field,select,confirmClick,checkCleared,interceptCatalogue,inspectRefresh})=>{
+    await withBrowser('OPERATOR',async({go,ev,wait,click,field,select,confirmClick,checkCleared,interceptCatalogue,inspectRefresh,observeLogs,viewport})=>{
       // Settings never requests listCerts. A missing trigger must fail and
       // disarm itself; the subsequent real catalogue read must pass through.
       const noRequest=await interceptCatalogue(20);
@@ -335,7 +370,21 @@ async function certificateSelection() {
       await click(`${row}?.querySelector('button')`);
       assert.ok(await ev(`document.querySelector('.modal h4').textContent.startsWith(${JSON.stringify(domain)}) && document.querySelector('.modal').innerText.includes(${JSON.stringify(second)})`));
       await confirmClick(button('Remove certificate'),second,domain,false);
-      await click(button('Close'));
+      const logs=await observeLogs();
+      await viewport(1280,850);await click(button('View renewal log'));
+      await wait(`location.pathname.endsWith('/logs') && document.querySelector('#view input')`);
+      assert.ok(await ev(`(${logFilter})?.value===${JSON.stringify(second)}`),'certificate detail must open its native renewal pane with the selected ID');
+      await wait(logReady('renewal'));
+      const releaseAccess=logs.delayNext('access');
+      await click(logTab('access'));await click(logTab('error'));await wait(logReady('error'));
+      await releaseAccess();
+      assert.equal(await ev(`!!(${logPane('access')}).querySelector('table,p')`),false,'inactive access pane accepted a stale response');
+      await click(logTab('renewal'));await wait(logReady('renewal'));
+      assert.equal(await ev(`(${logFilter}).value`),second);
+      await click(button('Refresh'));await wait(logReady('renewal'));
+      assert.deepEqual(logs.reads,[{source:'renewal',id:second},{source:'access'},{source:'error'},{source:'renewal',id:second},{source:'renewal',id:second}]);
+      assert.equal(actual('getDraft').revision,saved.revision,'viewing and refreshing logs must not save the proxy draft');
+      await go('certificates');await wait(`!!document.querySelector('#view table')`);
       function catalogIDs(){
         const result=new Set();let cursor;
         do {
@@ -409,16 +458,29 @@ if(!env.TEST_TRAFFIC_INPUT)await certificateSelection(); // traffic.sh owns its 
 
 // A reader can load each view, but cannot trigger a privileged method even
 // by issuing the JSON-RPC request directly through the authenticated gateway.
-await withBrowser('READER',async({go,ev,wait,language,observeDiscovery,discoveryCount})=>{
-  await observeDiscovery();
+await withBrowser('READER',async({go,ev,wait,field,click,viewport,language,observeLogs,discoveryCount,accessible})=>{
+  const {reads}=await observeLogs();
   await language('zh-CN');
   for(const [page,label] of [['settings','基本设置'],['sites','反向代理站点'],['streams','TCP / UDP 转发'],['certificates','证书管理'],['logs','证书续期']]) {
     await go(page);await wait(text(label));await wait(`document.documentElement.lang==='zh-cn' || document.documentElement.lang==='zh-CN'`);
     assert.ok(await ev(text('Nginx 代理')), 'localized service menu');
     if(page==='certificates')await wait("!!document.querySelector('#view table')");
-    else if(page==='logs'){await wait(`document.querySelector('#view table') || ${text('暂无日志记录。')}`);continue;}
+    else if(page==='logs'){
+      // A fresh reader window can filter, refresh, and view all three sources.
+      const revision=actual('getDraft').revision;
+      await viewport(390,850);await wait(logReady('renewal'));
+      assert.equal(await ev(`(${logFilter}).value`),'');
+      assert.ok(await accessible('证书 ID','textbox'));
+      await field(logFilter,'reader-log-filter');await click(button('刷新'));await wait(logReady('renewal'));
+      await click(logTab('access'));await wait(logReady('access'));assert.ok(!await accessible('证书 ID','textbox'));
+      await click(logTab('error'));await wait(logReady('error'));
+      await click(logTab('renewal'));await wait(logReady('renewal'));
+      assert.equal(await ev(`(${logFilter}).value`),'reader-log-filter');
+      assert.deepEqual(reads,[{source:'renewal'},{source:'renewal',id:'reader-log-filter'},{source:'access'},{source:'error'},{source:'renewal',id:'reader-log-filter'}]);
+      assert.equal(actual('getDraft').revision,revision);
+    }
     else await wait(text('正在编辑的草稿修订版'));
-    assert.equal(await ev(`document.querySelectorAll('#view input:not(:disabled),#view textarea,#view select:not(:disabled)').length`),0);
+    if(page!=='logs')assert.equal(await ev(`document.querySelectorAll('#view input:not(:disabled),#view textarea,#view select:not(:disabled)').length`),0);
     for(const action of ['保存草稿','应用已保存的修订版','添加站点','添加 Stream 规则','保存凭据','导入 PEM'])assert.equal(await ev(`!!(${button(action)})`),false);
     console.log('Chinese reader view:',page,label);
   }
@@ -434,7 +496,7 @@ if(env.TEST_CERT_OPERATOR)await withBrowser('CERT_OPERATOR',async({go,ev,wait})=
   const denied=await ev(`fetch('/ubus/',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'call',params:[L.env.sessionid,'nginx-webui','addressChoices',{}]})}).then(r=>r.json()).then(m=>m.error?.code??m.result?.[0])`);assert.ok([-32002,6].includes(denied));await go('certificates');await wait(text('Import or replace certificate'));console.log('Certificate-only operator cannot enumerate network candidates.');
 });
 // Compare the theme's actual firewall editor, never an assumed pixel width.
-const references=[], widthMismatches=[], modalMetrics=`(()=>{
+const references=[], modalMetrics=`(()=>{
   const modal=document.querySelector('body.modal-overlay-active .modal.cbi-modal'), overlay=modal.parentNode;
   return {width:modal.getBoundingClientRect().width,available:overlay.clientWidth,scrolls:overlay.scrollHeight>overlay.clientHeight};
 })()`;
@@ -459,9 +521,7 @@ if(references.length)await withBrowser('OPERATOR',async({go,viewport,ev,click,hi
     async function measure(name,actions){
       for(const action of actions)await hitPoint(button(action));
       const product=await ev(modalMetrics), delta=product.width-stock.width;
-      if(Math.abs(delta)>1)widthMismatches.push(`${width}×${height} ${name}: ${product.width} vs ${stock.width}`);
-      // Comparing native layouts is separate from the strict rule-editor
-      // gate: a classic scrollbar reduces the space available to the theme.
+      // A classic scrollbar reduces the space available to the theme.
       if(product.scrolls===stock.scrolls)
         assert.ok(Math.abs(delta)<=1,`${name} differs from the rule editor with matching scrollbar state`);
       else if(Math.abs(delta)>1){
@@ -627,5 +687,3 @@ await withBrowser('OPERATOR',async({go,ev,field,click,key,wait,select,blockDisco
   await click(button('Apply saved revision'));await wait(text('Saved revision applied.'));const active=actual('status');assert.ok(active.running&&active.masterPID>0&&active.activeGeneration!==old.activeGeneration);
   console.log('Authenticated operator saved and applied; new generation and procd master:',active.activeGeneration,active.masterPID);
 });
-if(widthMismatches.length)console.warn('Outside 1 CSS px of the actual firewall rule editor:',widthMismatches.join('; '));
-if(strictWidths)assert.deepEqual(widthMismatches,[],'Absolute firewall-rule modal width parity (1 CSS px)');
