@@ -180,6 +180,8 @@ func TestLocationNativePhaseConflicts(t *testing.T) {
 	}{
 		{model.HTTPParam{Name: "return", Value: "200 ok"}, model.HTTPParam{Name: "deny", Value: "all"}, -1, []int{0}},
 		{model.HTTPParam{Name: "deny", Value: "all"}, model.HTTPParam{Name: "if", Value: "($scheme)", Children: []model.HTTPParam{{Name: "return", Value: "200 ok"}}}, 0, []int{0, 0, 0}},
+		{model.HTTPParam{Name: "return", Value: "204"}, model.HTTPParam{Name: "auth_require", Value: "$scheme"}, -1, []int{0}},
+		{model.HTTPParam{Name: "auth_require", Value: "$scheme"}, model.HTTPParam{Name: "if", Value: "($scheme)", Children: []model.HTTPParam{{Name: "rewrite", Value: "^/old https://example.test/new redirect"}}}, 0, []int{0, 0, 0}},
 		{model.HTTPParam{Name: "limit_except", Value: "GET", Children: []model.HTTPParam{{Name: "allow", Value: "127.0.0.1"}}}, model.HTTPParam{Name: "set", Value: "$nw_user_mode active"}, 0, []int{0, 0}},
 	} {
 		s.ExtraParams = []model.HTTPParam{tc.parent}
@@ -187,9 +189,32 @@ func TestLocationNativePhaseConflicts(t *testing.T) {
 		c.Sites = []model.Site{s}
 		live, check, err := RenderCandidate(c, nil, NewLayout("/var/run/nginx-webui"), "g1")
 		var pos *model.DirectiveError
-		if len(live) != 0 || len(check) != 0 || !errors.As(err, &pos) || pos.Code != directive.ManagedConflict || pos.PathIndex != tc.path || !slices.Equal(pos.RowPath, tc.coords) {
+		if len(live) != 0 || len(check) != 0 || !errors.As(err, &pos) || pos.Code != directive.ManagedConflict || pos.SiteIndex != 0 || pos.PathIndex != tc.path || !slices.Equal(pos.RowPath, tc.coords) {
 			t.Errorf("%s/%s: expected originating row, got %v", tc.parent.Name, tc.child.Name, err)
 		}
+	}
+}
+
+func TestLocationAuthorizationPhasesIndependent(t *testing.T) {
+	c := model.DefaultConfig()
+	s := model.Site{ID: "one", Enabled: true, Domains: []string{"app.test"}, Listen: model.Endpoint{Host: "127.0.0.1", Port: 8080}}
+	s.Paths = []model.PathRule{{Prefix: "/", Scheme: "http", Backend: s.Listen}}
+	s.ExtraParams = []model.HTTPParam{{Name: "auth_require", Value: "$scheme"}, {Name: "location", Value: "/child", Children: []model.HTTPParam{{Name: "set", Value: "$nw_user_mode active"}}}}
+	c.Sites = []model.Site{s}
+	live, check, err := RenderCandidate(c, nil, NewLayout("/var/run/nginx-webui"), "g1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, out := range [][]byte{live, check} {
+		if strings.Count(string(out), "auth_require $scheme;") != 1 || !strings.Contains(string(out), "set $nw_user_mode active;") {
+			t.Fatal("non-terminating rewrite must coexist with native inherited authorization")
+		}
+	}
+	s.ExtraParams = []model.HTTPParam{{Name: "auth_basic", Value: "off"}, {Name: "auth_request", Value: "off"}, {Name: "auth_jwt", Value: "off"}, {Name: "auth_jwt_require", Value: "$scheme"}, {Name: "satisfy", Value: "any"}, {Name: "return", Value: "204"}}
+	c.Sites[0] = s
+	live, check, err = RenderCandidate(c, nil, NewLayout("/var/run/nginx-webui"), "g1")
+	if err != nil || !strings.Contains(string(live), "return 204;") || !strings.Contains(string(check), "return 204;") {
+		t.Fatal("inactive access-module settings must not block an early response", err)
 	}
 }
 

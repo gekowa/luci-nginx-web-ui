@@ -280,7 +280,7 @@ func projectionOwner(c model.Config) *model.DirectiveError {
 type statementWriter struct {
 	b                       *configBuffer
 	route                   *model.PathRule
-	addressGate             bool
+	accessGate              bool
 	headersOff, trailersOff bool
 }
 
@@ -427,8 +427,10 @@ func (w statementWriter) proxyBody(rows []*rule, exact bool, indent string) erro
 	method := false
 	for _, r := range settings {
 		switch r.Name {
-		case "allow", "deny":
-			w.addressGate = true
+		case "allow", "deny", "auth_require":
+			// These enable access checks by themselves. Other supported auth
+			// settings only disable a module or configure an inactive one.
+			w.accessGate = true
 		case "limit_except":
 			method = true
 		case "add_header_inherit":
@@ -437,7 +439,7 @@ func (w statementWriter) proxyBody(rows []*rule, exact bool, indent string) erro
 			w.trailersOff = r.Args[0].Text == "off"
 		}
 	}
-	if method || w.addressGate {
+	if method || w.accessGate {
 		if r := rewriteAction(settings, !method); r != nil {
 			return r.fail(directive.ManagedConflict)
 		}
