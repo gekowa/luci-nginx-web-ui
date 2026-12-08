@@ -1,6 +1,7 @@
 package deploy
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -8,6 +9,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -165,6 +167,53 @@ func (r *rig) response(t *testing.T) {
 	b, _ := io.ReadAll(resp.Body)
 	if string(b) != "origin A" {
 		t.Fatalf("unexpected origin: %s", b)
+	}
+}
+
+// This profile is independently identified from the check under test: the
+// image filter is a dynamic module, and the managed HTTP config never loads it.
+func TestDirectiveDiagnosticRetainsService(t *testing.T) {
+	profile, err := exec.Command(nginxBin, "-V").CombinedOutput()
+	if err != nil || !bytes.Contains(profile, []byte("nginx version: nginx/1.22.1\n")) || !bytes.Contains(profile, []byte("--with-http_image_filter_module=dynamic")) {
+		t.Skip("requires the isolated 1.22.1 dynamic image-filter fixture")
+	}
+	ctx := context.Background()
+	r := newRig(t)
+	r.cfg.Sites[0].ExtraParams = []model.HTTPParam{{Name: "add_header", Value: "X-Fixture accepted"}}
+	rev := r.save(t, 0)
+	if err := r.e.Apply(ctx, rev); err != nil {
+		t.Fatal("could not establish confirmed fixture")
+	}
+	a, err := r.e.Status()
+	if err != nil || !a.Running || a.ActiveGeneration == "" {
+		t.Fatal("fixture not serving")
+	}
+	r.response(t)
+	for _, tc := range []struct{ name, value, code string }{
+		{"image_filter_buffer", "517k", "module-unavailable"},
+		{"add_header_inherit", "merge", "version-unavailable"},
+		{"proxy_limit_rate", "$server_port", "version-unavailable"},
+		{"js_engine", "qjs", "candidate-rejected"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r.cfg.Sites[0].Paths[0].ExtraParams = []model.HTTPParam{{Name: "location", Value: "/fixture", Children: []model.HTTPParam{{Name: "add_header", Value: "X-Fixture sample"}, {Name: tc.name, Value: tc.value}}}}
+			rev = r.save(t, rev)
+			err := r.e.Apply(ctx, rev)
+			var at *model.DirectiveError
+			if !errors.As(err, &at) || err.Error() != tc.code || at.SiteIndex != 0 || at.PathIndex != 0 || fmt.Sprint(at.RowPath) != "[0 1]" {
+				t.Fatal("rejection missing its safe code or original nested position")
+			}
+			data, err := os.ReadFile(r.e.diagnosticPath())
+			var fields map[string]any
+			if err != nil || json.Unmarshal(data, &fields) != nil || len(fields) != 4 || fields["code"] != tc.code || fields["siteIndex"] != float64(0) || fields["pathIndex"] != float64(0) || fmt.Sprint(fields["rowPath"]) != "[0 1]" {
+				t.Fatal("private diagnostic contains more than the public coordinates and code")
+			}
+			b, err := r.e.Status()
+			if err != nil || b.ActiveGeneration != a.ActiveGeneration || b.MasterPID != a.MasterPID || !b.Pending || b.LastError != tc.code {
+				t.Fatal("rejected candidate changed confirmed service or lost diagnostic")
+			}
+			r.response(t)
+		})
 	}
 }
 

@@ -109,6 +109,7 @@ func writeHTTP(b *configBuffer, c model.Config, materials map[string]cert.Materi
 		w := statementWriter{b: b}
 		for _, r := range rules {
 			if directive.IsLegacy(r.Name) {
+				b.mark(r)
 				b.WriteString("      ")
 				b.WriteString(r.line)
 				b.WriteString(";\n")

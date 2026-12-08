@@ -17,6 +17,7 @@ type rule struct {
 	at   model.DirectiveError
 	line string
 	kids []*rule
+	source *rowSource
 }
 
 func (r *rule) fail(code directive.Code) error {
@@ -232,6 +233,8 @@ type configBuffer struct {
 	buf *bytes.Buffer
 	at  *model.DirectiveError
 	err error
+	lines *CheckLines
+	markedBytes, markedLine int
 }
 
 func (b *configBuffer) reserve(n int) error {
@@ -302,6 +305,7 @@ func (w statementWriter) rows(rows []*rule, indent string) error {
 		if w.b.at != nil && !directive.IsLegacy(r.Name) {
 			w.b.at = &r.at
 		}
+		w.b.mark(r)
 		w.b.WriteString(indent)
 		w.b.WriteString(r.line)
 		if r.Children == "" {
@@ -312,6 +316,7 @@ func (w statementWriter) rows(rows []*rule, indent string) error {
 				return err
 			}
 			w.b.WriteString(indent)
+			w.b.mark(r)
 			w.b.WriteString("}\n")
 		}
 		if w.b.err != nil {
@@ -482,10 +487,12 @@ func (w statementWriter) proxyBody(rows []*rule, exact bool, indent string) erro
 
 func (w statementWriter) child(r *rule, head string, rows []*rule, exact bool, indent string) error {
 	w.b.at = &r.at
+	w.b.mark(r)
 	fmt.Fprintf(w.b, "%s%s {\n", indent, head)
 	if err := w.proxyBody(rows, exact, indent+"  "); err != nil {
 		return err
 	}
+	w.b.mark(r)
 	fmt.Fprintf(w.b, "%s}\n", indent)
 	return w.b.err
 }

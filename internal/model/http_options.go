@@ -20,13 +20,28 @@ const (
 // DirectiveError is safe for RPC diagnostics. Indices are zero-based; -1 means
 // site defaults (or no owning site). Only coordinates and a fixed code escape.
 type DirectiveError struct {
-	SiteIndex, PathIndex int
-	RowPath              []int
-	Code                 directive.Code
+	SiteIndex int            `json:"siteIndex"`
+	PathIndex int            `json:"pathIndex"`
+	RowPath   []int          `json:"rowPath"`
+	Code      directive.Code `json:"code"`
 }
 
 func (e *DirectiveError) Error() string { return e.Code.Error() }
 func (e *DirectiveError) Unwrap() error { return e.Code }
+
+// Public also validates data read back from a persisted diagnostic. A depth
+// or node-budget error identifies the first row beyond the permitted limit.
+func (e *DirectiveError) Public() bool {
+	if e == nil || e.SiteIndex < 0 || e.SiteIndex > 1<<31-1 || e.PathIndex < -1 || e.PathIndex > 1<<31-1 || len(e.RowPath) == 0 || len(e.RowPath) > maxDirectiveDepth+1 {
+		return false
+	}
+	for _, i := range e.RowPath {
+		if i < 0 || i > maxDirectiveNodes {
+			return false
+		}
+	}
+	return e.Code.Public()
+}
 
 type position struct {
 	site, path, depth int

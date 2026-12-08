@@ -15,9 +15,50 @@ const methods = {};
 for (const name of Object.keys(signatures))
 	methods[name] = rpc.declare({ object: object, method: name, params: signatures[name], reject: true });
 
+function directiveMessage(code) {
+	switch (code) {
+	case 'wrong-context': return _('This directive is not allowed in this context.');
+	case 'invalid-arguments': return _('Check the directive arguments.');
+	case 'invalid-block': return _('Check the directive block and its limits.');
+	case 'managed-conflict': return _('This directive conflicts with another rule or a managed setting.');
+	case 'restricted-resource': return _('This directive would use a restricted resource.');
+	case 'module-unavailable': return _('The required module is unavailable in this Nginx instance.');
+	case 'version-unavailable': return _('This Nginx version does not support this directive or argument form.');
+	case 'candidate-rejected': return _('Nginx rejected the candidate configuration.');
+	default: return null;
+	}
+}
+
+function directiveLocation(d, code) {
+	const index = n => Number.isInteger(n) && n >= 0 && n <= 2147483647;
+	if (!d || d.code !== code || !index(d.siteIndex) || !(d.pathIndex === -1 || index(d.pathIndex)) ||
+	    !Array.isArray(d.rowPath) || !d.rowPath.length || d.rowPath.length > 9 ||
+	    !d.rowPath.every(n => index(n) && n <= 1024)) return null;
+	return { siteIndex: d.siteIndex, pathIndex: d.pathIndex, rowPath: d.rowPath, code: code };
+}
+
 async function call(name, args) {
 	const result = await methods[name].apply(null, signatures[name].map(k => (args || {})[k]));
 	if (!result || result.ok !== true) {
+		const code = result && result.code;
+		const description = directiveMessage(code);
+		// Native errors never use the server's free text, even if the
+		// diagnostic is absent or malformed. Unlocated invalid-arguments
+		// is the pre-existing RPC method/argument error, not a form row.
+		if (result && (result.diagnostic || description && code !== 'invalid-arguments')) {
+			const at = description && directiveLocation(result.diagnostic, code);
+			let message = (at && description) || _('Nginx rejected the candidate configuration.');
+			if (at) {
+				const row = at.rowPath.map(n => n + 1).join('.');
+				message += ' — ' + (at.pathIndex < 0
+					? _('Site %s, defaults, row %s').format(at.siteIndex + 1, row)
+					: _('Site %s, path %s, row %s').format(at.siteIndex + 1, at.pathIndex + 1, row));
+			}
+			const error = new Error(message);
+			error.code = at ? at.code : 'candidate-rejected';
+			if (at) error.diagnostic = at;
+			throw error;
+		}
 		let message = result && result.message || _('No confirmation from the manager. Refresh before retrying.');
 		if (result && result.sites && result.sites.length) message += ' — ' + result.sites.join(', ');
 		if (result && result.version) message += ' — ' + [result.id, result.version].join(' / ');

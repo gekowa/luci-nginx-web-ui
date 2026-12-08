@@ -17,7 +17,19 @@ const (
 	InvalidBlock       Code = "invalid-block"
 	ManagedConflict    Code = "managed-conflict"
 	RestrictedResource Code = "restricted-resource"
+	ModuleUnavailable  Code = "module-unavailable"
+	VersionUnavailable Code = "version-unavailable"
+	CandidateRejected  Code = "candidate-rejected"
 )
+
+func (c Code) Public() bool {
+	switch c {
+	case WrongContext, InvalidArguments, InvalidBlock, ManagedConflict, RestrictedResource,
+		ModuleUnavailable, VersionUnavailable, CandidateRejected:
+		return true
+	}
+	return false
+}
 
 type Context string
 

@@ -671,3 +671,33 @@ msgstr "请选择地址，或输入主机名后按回车键确认。"
 
 msgid "Enter a valid IP address or DNS name."
 msgstr "请输入有效的 IP 地址或 DNS 名称。"
+
+msgid "This directive is not allowed in this context."
+msgstr "此处不允许使用该指令。"
+
+msgid "Check the directive arguments."
+msgstr "请检查指令参数。"
+
+msgid "Check the directive block and its limits."
+msgstr "请检查指令块及其数量和嵌套限制。"
+
+msgid "This directive conflicts with another rule or a managed setting."
+msgstr "该指令与其他规则或托管设置冲突。"
+
+msgid "This directive would use a restricted resource."
+msgstr "该指令会使用受限资源。"
+
+msgid "The required module is unavailable in this Nginx instance."
+msgstr "当前 Nginx 实例无法使用所需模块。"
+
+msgid "This Nginx version does not support this directive or argument form."
+msgstr "当前 Nginx 版本不支持此指令或参数形式。"
+
+msgid "Nginx rejected the candidate configuration."
+msgstr "Nginx 未接受候选配置。"
+
+msgid "Site %s, defaults, row %s"
+msgstr "站点 %s，默认设置，第 %s 行"
+
+msgid "Site %s, path %s, row %s"
+msgstr "站点 %s，路径 %s，第 %s 行"

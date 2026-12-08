@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -14,12 +15,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"syscall"
 	"time"
 
 	"luci-nginx-web-ui/internal/cert"
+	"luci-nginx-web-ui/internal/directive"
 	"luci-nginx-web-ui/internal/model"
 	"luci-nginx-web-ui/internal/nginx"
 	"luci-nginx-web-ui/internal/store"
@@ -66,6 +69,7 @@ type Status struct {
 	DraftRevision    uint64 `json:"draftRevision"`
 	Pending          bool   `json:"pending"`
 	LastError        string `json:"lastError"`
+	LastDiagnostic   *model.DirectiveError `json:"lastDiagnostic,omitempty"`
 	AccessLogging    *bool  `json:"accessLogging,omitempty"`
 }
 
@@ -99,7 +103,7 @@ func (e *Engine) Status() (out Status, err error) {
 				}
 			}
 		}
-		out.LastError = e.lastError()
+		out.LastError, out.LastDiagnostic = e.lastError()
 		d, err := store.NewDrafts(e.root).Load()
 		if err != nil {
 			out.Pending = true
@@ -117,12 +121,28 @@ func (e *Engine) Status() (out Status, err error) {
 func (e *Engine) diagnosticPath() string {
 	return filepath.Join(e.layout.Prefix, "control", "deployment-error")
 }
-func (e *Engine) lastError() string {
-	b, err := os.ReadFile(e.diagnosticPath())
-	if err != nil || len(b) > 256 {
-		return ""
+func (e *Engine) lastError() (string, *model.DirectiveError) {
+	f, err := os.Open(e.diagnosticPath())
+	if err != nil {
+		return "", nil
 	}
-	return string(b)
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, 257))
+	if err != nil || len(b) > 256 {
+		return "", nil
+	}
+	if len(b) > 0 && b[0] == '{' {
+		var at model.DirectiveError
+		if json.Unmarshal(b, &at) == nil && at.Public() {
+			// Accept only a complete canonical record, not a corrupt record
+			// with absent/extra fields, duplicate keys or default coordinates.
+			if canonical, _ := json.Marshal(&at); bytes.Equal(b, canonical) {
+				return at.Error(), &at
+			}
+		}
+		return "private operation failed", nil
+	}
+	return PublicMessage(string(b)), nil // Includes pre-upgrade text records.
 }
 
 var errCleanup = errors.New("generation is active; old files could not be cleaned")
@@ -137,11 +157,17 @@ func (e *Engine) record(err error) error {
 		return nil
 	}
 	if e.layout.Prepare() == nil {
-		msg := err.Error()
-		if len(msg) > 256 {
-			msg = msg[:256]
+		var data []byte
+		if at, ok := err.(*model.DirectiveError); ok && at.Public() {
+			data, _ = json.Marshal(at)
+		} else {
+			message := PublicMessage(err.Error())
+			if len(message) > 256 {
+				message = "private operation failed"
+			}
+			data = []byte(message)
 		}
-		_ = atomicFile(e.diagnosticPath(), []byte(msg))
+		_ = atomicFile(e.diagnosticPath(), data)
 	}
 	if errors.Is(err, errCleanup) {
 		return nil // Selection is committed; expose maintenance separately in Status.
@@ -459,7 +485,8 @@ func (e *Engine) activate(ctx context.Context, s *selection, g generation, valid
 	if err != nil {
 		return errStore
 	}
-	conf, check, err := nginx.RenderCandidate(g.Config, materials, l, id)
+	var lines nginx.CheckLines
+	conf, check, err := nginx.RenderCandidate(g.Config, materials, l, id, &lines)
 	if err != nil {
 		return err
 	}
@@ -480,7 +507,7 @@ func (e *Engine) activate(ctx context.Context, s *selection, g generation, valid
 	if saveJSON(filepath.Join(dir, "snapshot.json"), g) != nil || atomicFile(path, conf) != nil || syncDir(filepath.Dir(dir)) != nil {
 		return errStore
 	}
-	if err = e.syntax(ctx, check, g.Config); err != nil {
+	if err = e.syntax(ctx, check, g.Config, l, lines); err != nil {
 		return err
 	}
 	pid, err := e.service.state(ctx)
@@ -558,7 +585,7 @@ func (e *Engine) containUnconfirmed(cause error) error {
 	}
 	return cause
 }
-func (e *Engine) syntax(ctx context.Context, check []byte, c model.Config) error {
+func (e *Engine) syntax(ctx context.Context, check []byte, c model.Config, layout nginx.Layout, lines nginx.CheckLines) error {
 	dir, err := os.MkdirTemp(filepath.Dir(e.layout.ProbeSocket), "check-")
 	if err != nil {
 		return errStore
@@ -574,21 +601,56 @@ func (e *Engine) syntax(ctx context.Context, check []byte, c model.Config) error
 	cmd := exec.CommandContext(ctx, nginxBin, "-p", dir, "-c", path, "-e", "/dev/null", "-g", "daemon off;", "-t")
 	cmd.Dir = dir
 	cmd.Stderr = &diagnostic
-	if cmd.Run() == nil {
+	err = cmd.Run()
+	if err == nil {
 		return nil
 	}
-	b := diagnostic.b
-	if bytes.Contains(b, []byte("dlopen()")) || bytes.Contains(b, []byte("module is not binary compatible")) || bytes.Contains(b, []byte("unknown directive \"stream\"")) {
-		for _, s := range c.Streams {
-			if s.Enabled {
-				return fmt.Errorf("stream rule %s requires matching nginx-mod-stream", s.ID)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() <= 0 {
+		return errors.New("cannot run private nginx configuration check")
+	}
+	return syntaxFailure(diagnostic.b, path, c, layout, lines)
+}
+
+func syntaxFailure(output []byte, path string, c model.Config, layout nginx.Layout, lines nginx.CheckLines) error {
+	for len(output) > 0 {
+		line, rest, complete := bytes.Cut(output, []byte{'\n'})
+		if !complete {
+			break // Never interpret a capped or incomplete diagnostic.
+		}
+		output = rest
+		reason, fatal := strings.CutPrefix(string(line), "nginx: [emerg] ")
+		if !fatal {
+			continue
+		}
+		suffix := " in " + path + ":"
+		end := strings.LastIndex(reason, suffix)
+		if end < 0 {
+			break
+		}
+		n, err := strconv.Atoi(reason[end+len(suffix):])
+		if err != nil || n <= 0 {
+			break
+		}
+		reason = reason[:end]
+		if at := lines.Rejection(layout, n, reason); at != nil {
+			return at
+		}
+		if strings.HasPrefix(reason, "dlopen() ") || strings.HasPrefix(reason, "module ") && strings.Contains(reason, " is not binary compatible") || reason == `unknown directive "stream"` {
+			for _, s := range c.Streams {
+				if s.Enabled {
+					return fmt.Errorf("stream rule %s requires matching nginx-mod-stream", s.ID)
+				}
 			}
 		}
+		if strings.HasPrefix(reason, "host not found in upstream ") {
+			return errDNS
+		}
+		break
 	}
-	if bytes.Contains(b, []byte("host not found")) {
-		return errDNS
-	}
-	return errors.New("nginx rejected candidate configuration")
+	return directive.CandidateRejected
 }
 
 type capped struct{ b []byte }
@@ -755,7 +817,8 @@ func (e *Engine) restoreGeneration(ctx context.Context, s *selection, g generati
 	}
 	// A firmware/build change must not silently reintroduce system temp paths
 	// absent from the build that wrote this immutable configuration.
-	expected, check, err := nginx.RenderCandidate(g.Config, m, l, id)
+	var lines nginx.CheckLines
+	expected, check, err := nginx.RenderCandidate(g.Config, m, l, id, &lines)
 	if err != nil {
 		return err
 	}
@@ -763,7 +826,7 @@ func (e *Engine) restoreGeneration(ctx context.Context, s *selection, g generati
 	if err != nil || !bytes.Equal(saved, expected) {
 		return errors.New("confirmed configuration no longer matches nginx build; explicitly enable last")
 	}
-	if err = e.syntax(ctx, check, g.Config); err != nil {
+	if err = e.syntax(ctx, check, g.Config, l, lines); err != nil {
 		return err
 	}
 	if err = udpOwnership(g.Config, pid, false); err != nil {

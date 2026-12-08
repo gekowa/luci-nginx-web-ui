@@ -28,7 +28,7 @@ func TestLocationRuleOrder(t *testing.T) {
 			{Name: "grpc_ssl_trusted_certificate", Value: "@system-ca"},
 		}}}
 	layout := NewLayout("/var/run/nginx-webui")
-	live, check, err := RenderCandidate(c, nil, layout, "g1")
+	live, check, err := RenderCandidate(c, nil, layout, "g1", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +51,7 @@ func TestLocationRuleOrder(t *testing.T) {
 		t.Fatal("check twin uses live output paths")
 	}
 	c.Sites[0].Paths[0].ExtraParams = []model.HTTPParam{{Name: "proxy_set_header", Value: "Host example.test"}}
-	_, _, err = RenderCandidate(c, nil, layout, "g1")
+	_, _, err = RenderCandidate(c, nil, layout, "g1", nil)
 	var pos *model.DirectiveError
 	if !errors.As(err, &pos) || pos.Code != directive.ManagedConflict || pos.SiteIndex != 0 || pos.PathIndex != 0 || len(pos.RowPath) != 1 || pos.RowPath[0] != 0 {
 		t.Fatal("missing managed-field error location", err)
@@ -69,7 +69,7 @@ func TestLocationMergedTypeConflict(t *testing.T) {
 		}}}},
 	}
 	c.Sites = []model.Site{s}
-	live, check, err := RenderCandidate(c, nil, NewLayout("/var/run/nginx-webui"), "g1")
+	live, check, err := RenderCandidate(c, nil, NewLayout("/var/run/nginx-webui"), "g1", nil)
 	var pos *model.DirectiveError
 	if len(live) != 0 || len(check) != 0 || !errors.As(err, &pos) || pos.Code != directive.ManagedConflict ||
 		pos.SiteIndex != 0 || pos.PathIndex != 1 || len(pos.RowPath) != 2 || pos.RowPath[0] != 0 || pos.RowPath[1] != 1 {
@@ -85,7 +85,7 @@ func TestLocationProjectionBounds(t *testing.T) {
 		s.ExtraParams = append(s.ExtraParams, model.HTTPParam{Name: "proxy_set_header", Value: fmt.Sprintf("X-%d %s", i, strings.Repeat("a", 2048))})
 	}
 	c.Sites = []model.Site{s}
-	_, _, err := RenderCandidate(c, nil, NewLayout("/var/run/nginx-webui"), "g1")
+	_, _, err := RenderCandidate(c, nil, NewLayout("/var/run/nginx-webui"), "g1", nil)
 	var pos *model.DirectiveError
 	if !errors.As(err, &pos) || pos.SiteIndex != 0 || pos.Code != directive.InvalidBlock {
 		t.Fatalf("unbounded projection: %v", err)
@@ -104,7 +104,7 @@ func TestLocationTokenBounds(t *testing.T) {
 	}
 	c.Sites[0].Paths[0].ExtraParams = []model.HTTPParam{{Name: "if", Value: "($scheme)", Children: []model.HTTPParam{{Name: "add_header", Value: "X-Ok ok"}}},
 		{Name: "location", Value: "/nested", Children: []model.HTTPParam{{Name: "proxy_set_body", Value: strings.Repeat("a", 4096)}}}}
-	_, _, err = RenderCandidate(c, nil, NewLayout("/var/run/nginx-webui"), "g1")
+	_, _, err = RenderCandidate(c, nil, NewLayout("/var/run/nginx-webui"), "g1", nil)
 	var pos *model.DirectiveError
 	if !errors.As(err, &pos) || pos.Code != directive.InvalidArguments || pos.PathIndex != 0 || len(pos.RowPath) != 2 || pos.RowPath[0] != 1 || pos.RowPath[1] != 0 {
 		t.Fatalf("missing oversized token location: %v", err)
@@ -146,7 +146,7 @@ func TestLocationUnavailableOwners(t *testing.T) {
 		{"uwsgi_cache_purge", "1", directive.ManagedConflict}, {"scgi_cache_purge", "1", directive.ManagedConflict},
 	} {
 		c.Sites[0].Paths[0].ExtraParams = []model.HTTPParam{{Name: tc.name, Value: tc.value}}
-		_, _, err := RenderCandidate(c, nil, NewLayout("/var/run/nginx-webui"), "g1")
+		_, _, err := RenderCandidate(c, nil, NewLayout("/var/run/nginx-webui"), "g1", nil)
 		var pos *model.DirectiveError
 		if !errors.As(err, &pos) || pos.Code != tc.code || pos.SiteIndex != 0 || pos.PathIndex != 0 || len(pos.RowPath) != 1 || pos.RowPath[0] != 0 {
 			t.Errorf("%s: %v", tc.name, err)
@@ -162,7 +162,7 @@ func TestLocationMethodPhaseConflict(t *testing.T) {
 		{Name: "location", Value: "/child", Children: []model.HTTPParam{{Name: "if", Value: "($scheme)", Children: []model.HTTPParam{{Name: "return", Value: "200 ok"}}}}},
 	}}}
 	c.Sites = []model.Site{s}
-	_, _, err := RenderCandidate(c, nil, NewLayout("/var/run/nginx-webui"), "g1")
+	_, _, err := RenderCandidate(c, nil, NewLayout("/var/run/nginx-webui"), "g1", nil)
 	var pos *model.DirectiveError
 	if !errors.As(err, &pos) || pos.Code != directive.ManagedConflict || pos.PathIndex != 0 || len(pos.RowPath) != 3 || pos.RowPath[0] != 0 || pos.RowPath[1] != 0 || pos.RowPath[2] != 0 {
 		t.Fatal("rewrite response precedes the inherited method gate", err)
@@ -187,7 +187,7 @@ func TestLocationNativePhaseConflicts(t *testing.T) {
 		s.ExtraParams = []model.HTTPParam{tc.parent}
 		s.Paths[0].ExtraParams = []model.HTTPParam{{Name: "location", Value: "/child", Children: []model.HTTPParam{tc.child}}}
 		c.Sites = []model.Site{s}
-		live, check, err := RenderCandidate(c, nil, NewLayout("/var/run/nginx-webui"), "g1")
+		live, check, err := RenderCandidate(c, nil, NewLayout("/var/run/nginx-webui"), "g1", nil)
 		var pos *model.DirectiveError
 		if len(live) != 0 || len(check) != 0 || !errors.As(err, &pos) || pos.Code != directive.ManagedConflict || pos.SiteIndex != 0 || pos.PathIndex != tc.path || !slices.Equal(pos.RowPath, tc.coords) {
 			t.Errorf("%s/%s: expected originating row, got %v", tc.parent.Name, tc.child.Name, err)
@@ -201,7 +201,7 @@ func TestLocationAuthorizationPhasesIndependent(t *testing.T) {
 	s.Paths = []model.PathRule{{Prefix: "/", Scheme: "http", Backend: s.Listen}}
 	s.ExtraParams = []model.HTTPParam{{Name: "auth_require", Value: "$scheme"}, {Name: "location", Value: "/child", Children: []model.HTTPParam{{Name: "set", Value: "$nw_user_mode active"}}}}
 	c.Sites = []model.Site{s}
-	live, check, err := RenderCandidate(c, nil, NewLayout("/var/run/nginx-webui"), "g1")
+	live, check, err := RenderCandidate(c, nil, NewLayout("/var/run/nginx-webui"), "g1", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -212,7 +212,7 @@ func TestLocationAuthorizationPhasesIndependent(t *testing.T) {
 	}
 	s.ExtraParams = []model.HTTPParam{{Name: "auth_basic", Value: "off"}, {Name: "auth_request", Value: "off"}, {Name: "auth_jwt", Value: "off"}, {Name: "auth_jwt_require", Value: "$scheme"}, {Name: "satisfy", Value: "any"}, {Name: "return", Value: "204"}}
 	c.Sites[0] = s
-	live, check, err = RenderCandidate(c, nil, NewLayout("/var/run/nginx-webui"), "g1")
+	live, check, err = RenderCandidate(c, nil, NewLayout("/var/run/nginx-webui"), "g1", nil)
 	if err != nil || !strings.Contains(string(live), "return 204;") || !strings.Contains(string(check), "return 204;") {
 		t.Fatal("inactive access-module settings must not block an early response", err)
 	}
@@ -225,7 +225,7 @@ func TestLocationNativeHeaderModes(t *testing.T) {
 	s.ExtraParams = []model.HTTPParam{{Name: "add_header", Value: "X-Parent one"}, {Name: "add_trailer", Value: "X-Trailer one"},
 		{Name: "location", Value: "/child/", Children: []model.HTTPParam{{Name: "add_header_inherit", Value: "off"}, {Name: "add_trailer_inherit", Value: "merge"}, {Name: "add_header", Value: "X-Local local"}, {Name: "add_trailer", Value: "X-Child two"}, {Name: "location", Value: "/child/deep/"}}}}
 	c.Sites = []model.Site{s}
-	live, check, err := RenderCandidate(c, nil, NewLayout("/var/run/nginx-webui"), "g1")
+	live, check, err := RenderCandidate(c, nil, NewLayout("/var/run/nginx-webui"), "g1", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -251,7 +251,7 @@ func TestLocationAmbiguousSlashlessOwner(t *testing.T) {
 		{Name: "location", Value: "/abc/"},
 	}}}
 	c.Sites = []model.Site{s}
-	_, _, err := RenderCandidate(c, nil, NewLayout("/var/run/nginx-webui"), "g1")
+	_, _, err := RenderCandidate(c, nil, NewLayout("/var/run/nginx-webui"), "g1", nil)
 	var pos *model.DirectiveError
 	if !errors.As(err, &pos) || pos.Code != directive.ManagedConflict || pos.PathIndex != 0 || !slices.Equal(pos.RowPath, []int{1}) {
 		t.Fatal("cannot mirror several native ancestors at a synthetic sibling", err)
@@ -295,7 +295,7 @@ func TestValidationListenersPreserveGroups(t *testing.T) {
 		c.Streams = append(c.Streams, model.Stream{ID: p, Enabled: true, Protocol: p, Listen: stream, Backend: model.Endpoint{Host: "127.0.0.1", Port: 34567}, TimeoutSeconds: 30})
 	}
 	m := map[string]cert.Material{"cert": {ID: "cert", Version: "v1", ChainPath: "/cert/chain", KeyPath: "/cert/key"}}
-	live, check, err := RenderCandidate(c, m, l, "gen")
+	live, check, err := RenderCandidate(c, m, l, "gen", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -401,6 +401,38 @@ func TestAmbiguousBuildOptionsFailClosed(t *testing.T) {
 		}
 		if !strings.Contains(string(b), "fastcgi_temp_path "+l.TempDir+"/fastcgi;") {
 			t.Error("lost private FastCGI temp path")
+		}
+	}
+}
+
+func TestDirectiveBuildEvidence(t *testing.T) {
+	c := model.DefaultConfig()
+	ep := model.Endpoint{Host: "127.0.0.1", Port: 8080}
+	c.Sites = []model.Site{{ID: "test", Enabled: true, Domains: []string{"fixture.invalid"}, Listen: ep, Paths: []model.PathRule{{Prefix: "/", Scheme: "http", Backend: ep}}}}
+	for _, tc := range []struct{ build, flags, name, value, reason string; want directive.Code }{
+		{"1.25.0", "--without-http_access_module", "deny", "all", `unknown directive "deny"`, directive.ModuleUnavailable},
+		{"1.25.0", "--with-cc-opt='-g --without-http_access_module -O2'", "deny", "all", `unknown directive "deny"`, directive.CandidateRejected},
+		{"1.30.0", "--with-http_image_filter_module", "image_filter_buffer", "517k", `unknown directive "image_filter_buffer"`, directive.CandidateRejected},
+		{"1.30.0", "", "add_header_inherit", "merge", `unknown directive "add_header_inherit"`, directive.CandidateRejected},
+		{"vendor", "", "add_header_inherit", "merge", `unknown directive "add_header_inherit"`, directive.CandidateRejected},
+		{"1.30.0", "", "proxy_next_upstream", "denied", `invalid value "denied"`, directive.CandidateRejected},
+		{"1.22.1", "", "proxy_limit_rate", "$server_port", `unknown directive "proxy_limit_rate"`, directive.CandidateRejected},
+		{"1.22.1", "", "proxy_limit_rate", "$server_port", `unrelated fixture diagnostic`, directive.CandidateRejected},
+	} {
+		l := NewLayout("/var/run/nginx-webui")
+		if err := l.readBuildOptions("nginx version: nginx/"+tc.build+"\nconfigure arguments: "+tc.flags+"\n"); err != nil {
+			t.Fatal("test profile not recognized")
+		}
+		c.Sites[0].ExtraParams = []model.HTTPParam{{Name: tc.name, Value: tc.value}}
+		var lines CheckLines
+		_, check, err := RenderCandidate(c, nil, l, "gen", &lines)
+		if err != nil { t.Fatal("rejected before private check") }
+		pos := bytes.Index(check, []byte("\n      "+tc.name+" "))
+		if pos < 0 { t.Fatal("missing site default") }
+		n := 2 + bytes.Count(check[:pos], []byte{'\n'})
+		at := lines.Rejection(l, n, tc.reason)
+		if at == nil || at.Code != tc.want || at.SiteIndex != 0 || at.PathIndex != -1 || !slices.Equal(at.RowPath, []int{0}) {
+			t.Fatal("claimed unsupported availability or lost site-default ownership")
 		}
 	}
 }

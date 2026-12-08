@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"luci-nginx-web-ui/internal/directive"
 	"luci-nginx-web-ui/internal/model"
 	"luci-nginx-web-ui/internal/nginx"
 	"luci-nginx-web-ui/internal/store"
@@ -70,5 +71,40 @@ func TestShutdownWithUnreadableSelection(t *testing.T) {
 	}
 	if b, e := os.ReadFile(state); e != nil || string(b) != "broken" {
 		t.Fatal("shutdown rewrote durable intent")
+	}
+}
+
+func TestDiagnosticRedaction(t *testing.T) {
+	l := nginx.NewLayout(filepath.Join(t.TempDir(), "run"))
+	e := &Engine{layout: l}
+	if err := l.Prepare(); err != nil { t.Fatal(err) }
+	for _, s := range []string{
+		`{"siteIndex":0,"pathIndex":0,"rowPath":[1],"code":"fixture-field"}`,
+		`{"siteIndex":0,"pathIndex":0,"rowPath":[1],"code":"managed-conflict","text":"fixture-detail"}`,
+		`{"rowPath":[1],"code":"managed-conflict"}`,
+		`{"siteIndex":0,"pathIndex":0,"rowPath":[-1],"code":"managed-conflict"}`,
+		`{"siteIndex":0,"pathIndex":0,"rowPath":[0],"code":"managed-conflict","code":"candidate-rejected"}`,
+		"fixture filesystem or process detail",
+	} {
+		if os.WriteFile(e.diagnosticPath(), []byte(s), 0600) != nil { t.Fatal("cannot seed diagnostic") }
+		if msg, at := e.lastError(); at != nil || msg != "private operation failed" {
+			t.Fatal("untrusted record acquired a public location or message")
+		}
+	}
+	e.record(errors.New("fixture filesystem or process detail"))
+	if b, err := os.ReadFile(e.diagnosticPath()); err != nil || string(b) != "private operation failed" {
+		t.Fatal("persisted unsanitized operation error")
+	}
+	p := "/fixture/check.conf"
+	for _, stderr := range []string{
+		"nginx: [warn] fixture warning in "+p+":1\n",
+		"nginx: [emerg] fixture detail in /fixture/other.conf:1\n",
+		"nginx: [emerg] fixture detail in "+p+":1",
+		"nginx: [emerg] fixture detail without a location\n",
+		"nginx: [emerg] fixture detail in "+p+":1\n",
+	} {
+		if err := syntaxFailure([]byte(stderr), p, model.Config{}, l, nginx.CheckLines{}); err != directive.CandidateRejected {
+			t.Fatal("unattributed process error fabricated a cause")
+		}
 	}
 }

@@ -133,6 +133,62 @@ func TestRPCContract(t *testing.T) {
 		t.Fatal(v)
 	}
 }
+
+func TestRPCDDirectiveDiagnostic(t *testing.T) {
+	p := testPaths(t)
+	defer startManager(t, p)()
+	c := model.DefaultConfig()
+	c.Sites = []model.Site{{ID: "fixture", Enabled: true, Domains: []string{"fixture.invalid"}, Listen: model.Endpoint{Host: "127.0.0.1", Port: 12443}, Paths: []model.PathRule{{Prefix: "/", Scheme: "http", Backend: model.Endpoint{Host: "127.0.0.1", Port: 12444}}}}}
+	save := func() map[string]any { return testCall(t, p, "saveDraft", map[string]any{"revision": 0, "config": c}) }
+	assertDiagnostic := func(got map[string]any, code string, path int, rows string) {
+		t.Helper()
+		if len(got) != 4 || got["ok"] != false || got["code"] != code || got["message"] != "Location directive rejected." {
+			t.Fatal("wrong public failure envelope")
+		}
+		d, ok := got["diagnostic"].(map[string]any)
+		b, _ := json.Marshal(d["rowPath"])
+		if !ok || len(d) != 4 || d["siteIndex"] != float64(0) || d["pathIndex"] != float64(path) || string(b) != rows || d["code"] != code {
+			t.Fatal("wrong public diagnostic fields")
+		}
+	}
+	c.Sites[0].ExtraParams = []model.HTTPParam{{Name: "add_header", Value: "X-Fixture sample"}, {Name: "fixture-unknown", Value: "fixture-value"}}
+	assertDiagnostic(save(), "wrong-context", -1, "[1]")
+	c.Sites[0].ExtraParams = nil
+	rows := &c.Sites[0].Paths[0].ExtraParams
+	*rows = []model.HTTPParam{{Name: "location", Value: "/child", Children: []model.HTTPParam{{Name: "gzip", Value: "fixture-value"}}}}
+	assertDiagnostic(save(), "invalid-arguments", 0, "[0,0]")
+	body, _ := json.Marshal(map[string]any{"config": c, "revision": 0})
+	assertDiagnostic(rawCall(t, p, "saveDraft", strings.Replace(string(body), `"name":"gzip"`, `"fixture-field":"sample"`, 1)), "invalid-arguments", 0, "[0,0]")
+	*rows = []model.HTTPParam{{Name: "return", Value: "403"}, {Name: "deny", Value: "all"}}
+	if save()["revision"] != float64(1) {
+		t.Fatal("saving the draft performed deployment checks")
+	}
+	if _, err := os.Stat("/usr/sbin/nginx"); err != nil {
+		t.Skip("apply requires the trusted nginx executable")
+	}
+	got := rawCall(t, p, "apply", `{"revision":1}`)
+	assertDiagnostic(got, "managed-conflict", 0, "[0]")
+	status := rawCall(t, p, "status", `{}`)
+	d, _ := json.Marshal(status["lastDiagnostic"])
+	want, _ := json.Marshal(got["diagnostic"])
+	if string(d) != string(want) || status["lastError"] != "managed-conflict" || status["activeGeneration"] != "" {
+		t.Fatal("status lost or disclosed the rejection")
+	}
+	// This aggregate buffer relationship fails during nginx's config merge,
+	// without an authored source line. Do not blame the previous form row.
+	*rows = []model.HTTPParam{{Name: "proxy_buffers", Value: "4 4k"}, {Name: "proxy_busy_buffers_size", Value: "32k"}}
+	if testCall(t, p, "saveDraft", map[string]any{"revision": 1, "config": c})["revision"] != float64(2) {
+		t.Fatal("unexpected save rejection")
+	}
+	got = rawCall(t, p, "apply", `{"revision":2}`)
+	if len(got) != 3 || got["ok"] != false || got["code"] != "candidate-rejected" || got["message"] != "Nginx rejected the candidate configuration." {
+		t.Fatal("unlocated rejection invented a diagnostic")
+	}
+	status = rawCall(t, p, "status", `{}`)
+	if _, located := status["lastDiagnostic"]; located || status["lastError"] != "candidate-rejected" || status["activeGeneration"] != "" {
+		t.Fatal("unlocated rejection retained stale coordinates or selection")
+	}
+}
 func fixturePEM(t *testing.T, names ...string) (string, string) {
 	t.Helper()
 	return fixturePEMAt(t, time.Now().Add(-time.Hour), time.Now().Add(time.Hour), names...)

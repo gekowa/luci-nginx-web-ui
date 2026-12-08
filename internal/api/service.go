@@ -15,6 +15,7 @@ import (
 	"luci-nginx-web-ui/internal/acme"
 	"luci-nginx-web-ui/internal/cert"
 	"luci-nginx-web-ui/internal/deploy"
+	"luci-nginx-web-ui/internal/directive"
 	"luci-nginx-web-ui/internal/model"
 	"luci-nginx-web-ui/internal/nginx"
 	"luci-nginx-web-ui/internal/store"
@@ -165,6 +166,9 @@ func done(err error) response {
 	if err == nil {
 		return response{"ok": true}
 	}
+	if r := directiveFailure(err); r != nil {
+		return r
+	}
 	code := "operation-failed"
 	switch {
 	case errors.Is(err, acme.ErrSchedulerStopped):
@@ -176,7 +180,21 @@ func done(err error) response {
 	case errors.Is(err, os.ErrNotExist):
 		code = "not-found"
 	}
-	return failure(code, diagnostic(err.Error()))
+	return failure(code, deploy.PublicMessage(err.Error()))
+}
+
+func directiveFailure(err error) response {
+	// A compound rollback error must still report both failures, not treat
+	// a nested recovery diagnostic as a simple pre-selection rejection.
+	if at, ok := err.(*model.DirectiveError); ok && at.Public() {
+		r := failure(string(at.Code), "Location directive rejected.")
+		r["diagnostic"] = at
+		return r
+	}
+	if err == directive.CandidateRejected {
+		return failure(string(directive.CandidateRejected), "Nginx rejected the candidate configuration.")
+	}
+	return nil
 }
 
 func (m *manager) call(ctx context.Context, method string, b json.RawMessage) response {
@@ -209,7 +227,10 @@ func (m *manager) call(ctx context.Context, method string, b json.RawMessage) re
 		r["activeGeneration"] = s.ActiveGeneration
 		r["pending"] = s.Pending
 		r["draftRevision"] = s.DraftRevision
-		r["lastError"] = diagnostic(s.LastError)
+		r["lastError"] = s.LastError
+		if s.LastDiagnostic != nil {
+			r["lastDiagnostic"] = s.LastDiagnostic
+		}
 		m.capMu.Lock()
 		if !time.Now().Before(m.capUntil) {
 			m.caps = components(ctx, m.p.Layout)
@@ -227,11 +248,20 @@ func (m *manager) call(ctx context.Context, method string, b json.RawMessage) re
 		return response{"ok": true, "revision": s.Revision, "config": s.Config}
 	case "saveDraft":
 		var c model.Config
-		if !a.exact("config", "revision") || json.Unmarshal(a["config"], &c) != nil {
+		if !a.exact("config", "revision") {
+			return invalid()
+		}
+		if err := json.Unmarshal(a["config"], &c); err != nil {
+			if r := directiveFailure(err); r != nil {
+				return r
+			}
 			return invalid()
 		}
 		if e := model.Validate(c); e != nil {
-			return failure("invalid-config", e.Error())
+			if r := directiveFailure(e); r != nil {
+				return r
+			}
+			return failure("invalid-config", "Invalid proxy configuration.")
 		}
 		s, e := m.drafts.Save(a.revision(), c)
 		if e != nil {

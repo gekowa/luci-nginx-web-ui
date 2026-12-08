@@ -29,6 +29,7 @@ type Layout struct {
 	StreamBuiltin bool
 	WorkerGroup   string
 	absent        absentModules
+	profile       buildProfile
 }
 
 type absentModules struct{ fastcgi, uwsgi, scgi bool }
@@ -40,6 +41,7 @@ func (l *Layout) InspectHTTPModules(ctx context.Context, binary string) error {
 	output, err := exec.CommandContext(ctx, binary, "-V").CombinedOutput()
 	if err != nil {
 		l.absent = absentModules{}
+		l.profile = buildProfile{}
 		return errors.New("cannot inspect nginx build configuration")
 	}
 	return l.readBuildOptions(string(output))
@@ -47,6 +49,7 @@ func (l *Layout) InspectHTTPModules(ctx context.Context, binary string) error {
 
 func (l *Layout) readBuildOptions(output string) error {
 	l.absent = absentModules{} // Inspection failure must leave every private override in force.
+	l.profile = buildProfile{}
 	_, opts, ok := strings.Cut(output, "\nconfigure arguments:")
 	if !ok {
 		return errors.New("nginx build configuration missing")
@@ -54,6 +57,7 @@ func (l *Layout) readBuildOptions(output string) error {
 	// auto/options separates arguments with literal ASCII spaces. Reject
 	// non-ASCII and controls rather than treating bytes in a label as separators.
 	opts = strings.TrimSuffix(opts, "\n")
+	profile := inspectProfile(output, opts)
 	for i := 0; i < len(opts); i++ {
 		if opts[i] < ' ' || opts[i] > '~' {
 			return errors.New("unsupported nginx build option encoding")
@@ -79,9 +83,12 @@ func (l *Layout) readBuildOptions(output string) error {
 			}
 		}
 		l.absent.scan(before)
+		profile.exclude(before)
 		opts = after
 	}
 	l.absent.scan(opts)
+	profile.exclude(opts)
+	l.profile = profile
 	return nil
 }
 
@@ -155,18 +162,22 @@ func (l Layout) Prepare() error {
 // Render returns a complete config for one immutable generation. Materials
 // must have been resolved by the certificate repository for the site's names.
 func Render(c model.Config, materials map[string]cert.Material, paths Layout, generation string) ([]byte, error) {
-	b, _, err := renderConfigs(c, materials, paths, generation, false)
+	b, _, err := renderConfigs(c, materials, paths, generation, false, nil)
 	return b, err
 }
 
 // RenderCandidate returns the live configuration and its syntax-check twin.
 // Run the latter only with a fresh private working directory AND -p prefix:
 // nginx -t really binds its listen directives, and may unlink Unix sockets.
-func RenderCandidate(c model.Config, materials map[string]cert.Material, paths Layout, generation string) ([]byte, []byte, error) {
-	return renderConfigs(c, materials, paths, generation, true)
+// lines, if requested, describes only authored rows in the successful check twin.
+func RenderCandidate(c model.Config, materials map[string]cert.Material, paths Layout, generation string, lines *CheckLines) ([]byte, []byte, error) {
+	if lines != nil {
+		*lines = CheckLines{}
+	}
+	return renderConfigs(c, materials, paths, generation, true, lines)
 }
 
-func renderConfigs(c model.Config, materials map[string]cert.Material, paths Layout, generation string, check bool) ([]byte, []byte, error) {
+func renderConfigs(c model.Config, materials map[string]cert.Material, paths Layout, generation string, check bool, lines *CheckLines) ([]byte, []byte, error) {
 	if err := model.Validate(c); err != nil {
 		return nil, nil, err
 	}
@@ -178,12 +189,15 @@ func renderConfigs(c model.Config, materials map[string]cert.Material, paths Lay
 	}
 	c = c.Canonical()
 	owner := projectionOwner(c)
-	live, err := renderConfig(c, materials, paths, generation, nil, owner)
+	live, err := renderConfig(c, materials, paths, generation, nil, owner, nil)
 	if err != nil || !check {
 		return live, nil, err
 	}
-	validation, err := renderConfig(c, materials, paths, generation, make(validationListeners), owner)
+	validation, err := renderConfig(c, materials, paths, generation, make(validationListeners), owner, lines)
 	if err != nil {
+		if lines != nil {
+			*lines = CheckLines{}
+		}
 		return nil, nil, err
 	}
 	return live, validation, nil
@@ -210,8 +224,8 @@ func (v validationListeners) address(ep model.Endpoint, protocol string) string 
 	return name
 }
 
-func renderConfig(c model.Config, materials map[string]cert.Material, paths Layout, generation string, listeners validationListeners, owner *model.DirectiveError) ([]byte, error) {
-	b := configBuffer{buf: new(bytes.Buffer), at: owner}
+func renderConfig(c model.Config, materials map[string]cert.Material, paths Layout, generation string, listeners validationListeners, owner *model.DirectiveError, lines *CheckLines) ([]byte, error) {
+	b := configBuffer{buf: new(bytes.Buffer), at: owner, lines: lines}
 	hasStream := false
 	for _, s := range c.Streams {
 		if s.Enabled {
