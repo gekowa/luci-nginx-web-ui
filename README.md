@@ -4,7 +4,7 @@
 
 **[下载最新 Release](https://github.com/gekowa/luci-nginx-web-ui/releases/latest)** · [安装](#安装) · [添加第一个站点](#添加第一个站点) · [设置请求头](#示例给上游设置请求头) · [证书与自动续期](#证书与自动续期) · [查看日志](#查看日志)
 
-**版本说明：** 本页截图来自 OpenWrt 23.05.3 x86/64 上的中文 LuCI，使用尚未发布的 `1.0.0-6` 本地验收包。使用公开版 `1.0.0-5` 时请看[该版本的图文指南](https://github.com/gekowa/luci-nginx-web-ui/blob/v1.0.0-5/README.md)：该版额外参数只有五项，没有下文的完整指令选择器。安装或升级都要使用同一版本的两个 IPK。
+**版本说明：** 本指南适用于 [`1.0.0-6`](https://github.com/gekowa/luci-nginx-web-ui/releases/tag/v1.0.0-6)，截图取自 OpenWrt 23.05.3 x86/64 的中文 LuCI。如果仍在使用 `1.0.0-5`，请看[旧版图文指南](https://github.com/gekowa/luci-nginx-web-ui/blob/v1.0.0-5/README.md)：该版额外参数只有五项，没有下文的完整指令选择器。安装或升级都要使用同一版本的两个 IPK。
 
 ## 安装
 
@@ -34,10 +34,10 @@ opkg list-installed | grep -E '^nginx($|[- ])'
 
 打开 [GitHub Releases](https://github.com/gekowa/luci-nginx-web-ui/releases)，在同一版本的 **Assets** 下载 `nginx-webui_…_x86_64.ipk`、`luci-app-nginx-webui_…_all.ipk` 和 `SHA256SUMS`。不要下载 *Source code* 作为安装包。
 
-在电脑上把这三个文件放在同一目录，运行 `sha256sum -c SHA256SUMS`（macOS：`shasum -a 256 -c SHA256SUMS`）。校验通过后，把两个 IPK 通过 SCP 上传到路由器 `/tmp/`。以 `v1.0.0-5` 为例，在**路由器**执行：
+在电脑上把这三个文件放在同一目录，运行 `sha256sum -c SHA256SUMS`（macOS：`shasum -a 256 -c SHA256SUMS`）。校验通过后，把两个 IPK 通过 SCP 上传到路由器 `/tmp/`。以 `v1.0.0-6` 为例，在**路由器**执行：
 
 ```sh
-opkg install /tmp/nginx-webui_1.0.0-5_x86_64.ipk /tmp/luci-app-nginx-webui_1.0.0-5_all.ipk
+opkg install /tmp/nginx-webui_1.0.0-6_x86_64.ipk /tmp/luci-app-nginx-webui_1.0.0-6_all.ipk
 ```
 
 刷新或重新登录 LuCI，打开 **服务 → Nginx 代理**。安装和升级会让 rpcd 重新注册一次；日常保存、应用和续期不重载 rpcd。升级时也请成对安装，不要混用不同版本的后端与前端。
