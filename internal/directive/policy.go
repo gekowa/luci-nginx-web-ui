@@ -124,6 +124,11 @@ func checkForm(scope Context, spec Spec, p policy, value string, targetArity boo
 			s.Key = name + ":mode"
 		}
 	}
+	if name == "http2_chunk_size" {
+		if size, _ := quantity(args[0].Text, sizeUnits, 64<<20); size == 0 {
+			return Statement{}, InvalidArguments
+		}
+	}
 	if p.grammar == "count size" {
 		n, _ := strconv.ParseUint(args[0].Text, 10, 32)
 		size, _ := quantity(args[1].Text, sizeUnits, 64<<20)

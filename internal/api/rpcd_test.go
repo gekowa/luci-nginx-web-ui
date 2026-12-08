@@ -159,6 +159,10 @@ func TestRPCDDirectiveDiagnostic(t *testing.T) {
 	assertDiagnostic(save(), "invalid-arguments", 0, "[0,0]")
 	body, _ := json.Marshal(map[string]any{"config": c, "revision": 0})
 	assertDiagnostic(rawCall(t, p, "saveDraft", strings.Replace(string(body), `"name":"gzip"`, `"fixture-field":"sample"`, 1)), "invalid-arguments", 0, "[0,0]")
+	for _, zero := range []string{"0", "0k", "0M"} {
+		*rows = []model.HTTPParam{{Name: "http2_chunk_size", Value: zero}}
+		assertDiagnostic(save(), "invalid-arguments", 0, "[0]")
+	}
 	*rows = []model.HTTPParam{{Name: "return", Value: "403"}, {Name: "deny", Value: "all"}}
 	if save()["revision"] != float64(1) {
 		t.Fatal("saving the draft performed deployment checks")

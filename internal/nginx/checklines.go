@@ -25,6 +25,11 @@ type mark struct {
 type CheckLines struct{ marks []mark }
 
 func (b *configBuffer) mark(r *rule) {
+	if r == nil {
+		b.at = nil
+		return // Generated delimiter, not an authored form row.
+	}
+	b.at = &r.at
 	if b.lines == nil || b.err != nil {
 		return
 	}
@@ -69,7 +74,7 @@ var optIn = [...]string{
 	"http_addition_module", "http_auth_request_module", "http_dav_module", "http_flv_module",
 	"http_geoip_module", "http_gunzip_module", "http_gzip_static_module", "http_image_filter_module",
 	"http_mp4_module", "http_random_index_module", "http_secure_link_module", "http_slice_module",
-	"http_sub_module", "http_xslt_module",
+	"http_sub_module", "http_v2_module", "http_xslt_module",
 }
 
 type buildProfile struct {

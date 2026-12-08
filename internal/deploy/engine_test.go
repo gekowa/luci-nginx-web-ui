@@ -3,8 +3,10 @@ package deploy
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"luci-nginx-web-ui/internal/directive"
@@ -106,5 +108,19 @@ func TestDiagnosticRedaction(t *testing.T) {
 		if err := syntaxFailure([]byte(stderr), p, model.Config{}, l, nginx.CheckLines{}); err != directive.CandidateRejected {
 			t.Fatal("unattributed process error fabricated a cause")
 		}
+	}
+}
+
+func TestDiagnosticCompoundRecovery(t *testing.T) {
+	l := nginx.NewLayout(filepath.Join(t.TempDir(), "run"))
+	e := &Engine{layout: l}
+	// Publication and selection restore can both fail; cold recovery can
+	// then reject pinned material, followed by a failed containment stop.
+	restore := "certificate " + strings.Repeat("a", 64) + ": invalid or uncovered TLS domain name"
+	publication := errors.Join(errStore, errors.New("cannot durably restore confirmed selection"))
+	e.record(fmt.Errorf("%w; confirmed runtime recovery failed: %s; could not stop unconfirmed instance", publication, restore))
+	want := "cannot access private deployment state; cannot durably restore confirmed selection; confirmed runtime recovery failed: " + restore + "; could not stop unconfirmed instance"
+	if msg, at := e.lastError(); msg != want || at != nil {
+		t.Fatal("a legitimate compound failure lost its recovery or containment status")
 	}
 }

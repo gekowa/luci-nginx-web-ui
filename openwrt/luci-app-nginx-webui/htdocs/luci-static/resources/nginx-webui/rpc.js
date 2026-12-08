@@ -37,33 +37,42 @@ function directiveLocation(d, code) {
 	return { siteIndex: d.siteIndex, pathIndex: d.pathIndex, rowPath: d.rowPath, code: code };
 }
 
+// Only importCert can stage an imported production version before failing
+// deployment. Its repository version has a nonzero counter and a digest.
+function stagedImport(result) {
+	if (!result || typeof result.id !== 'string' || typeof result.version !== 'string' ||
+	    !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(result.id) ||
+	    !/^production-(?!0{16}-)[0-9a-f]{16}-import-[0-9a-f]{64}$/.test(result.version)) return '';
+	return ' — ' + result.id + ' / ' + result.version;
+}
+
 async function call(name, args) {
 	const result = await methods[name].apply(null, signatures[name].map(k => (args || {})[k]));
 	if (!result || result.ok !== true) {
 		const code = result && result.code;
 		const description = directiveMessage(code);
+		let message, at, errorCode = code;
 		// Native errors never use the server's free text, even if the
 		// diagnostic is absent or malformed. Unlocated invalid-arguments
 		// is the pre-existing RPC method/argument error, not a form row.
 		if (result && (result.diagnostic || description && code !== 'invalid-arguments')) {
-			const at = description && directiveLocation(result.diagnostic, code);
-			let message = (at && description) || _('Nginx rejected the candidate configuration.');
-			if (at) {
+			at = description && directiveLocation(result.diagnostic, code);
+			message = (at && description) || _('Nginx rejected the candidate configuration.');
+			errorCode = at ? at.code : 'candidate-rejected';
+			if (at && name !== 'importCert') {
 				const row = at.rowPath.map(n => n + 1).join('.');
 				message += ' — ' + (at.pathIndex < 0
 					? _('Site %s, defaults, row %s').format(at.siteIndex + 1, row)
 					: _('Site %s, path %s, row %s').format(at.siteIndex + 1, at.pathIndex + 1, row));
 			}
-			const error = new Error(message);
-			error.code = at ? at.code : 'candidate-rejected';
-			if (at) error.diagnostic = at;
-			throw error;
+		} else {
+			message = result && result.message || _('No confirmation from the manager. Refresh before retrying.');
+			if (name === 'removeCert' && result && result.sites && result.sites.length) message += ' — ' + result.sites.join(', ');
 		}
-		let message = result && result.message || _('No confirmation from the manager. Refresh before retrying.');
-		if (result && result.sites && result.sites.length) message += ' — ' + result.sites.join(', ');
-		if (result && result.version) message += ' — ' + [result.id, result.version].join(' / ');
+		if (name === 'importCert') message += stagedImport(result);
 		const error = new Error(message);
-		error.code = result && result.code;
+		error.code = errorCode;
+		if (at && name !== 'importCert') error.diagnostic = at;
 		throw error;
 	}
 	return result;

@@ -198,6 +198,9 @@ func TestSelectionWriteFailureRestoresTraffic(t *testing.T) {
 			if err != nil || s.ActiveGeneration != active || s.Running == first {
 				t.Fatalf("failed publication changed selection/instance: %#v %v", s, err)
 			}
+			if s.LastError != "private operation failed; cannot durably restore confirmed selection" {
+				t.Fatal("status lost the sanitized compound publication failure")
+			}
 			if !first {
 				r.response(t)
 			} else {

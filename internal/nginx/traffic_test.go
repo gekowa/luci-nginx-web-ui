@@ -84,7 +84,7 @@ func newFixture(t *testing.T) *fixture {
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	l := NewLayout(dir)
-	if err := l.InspectHTTPModules(context.Background(), "nginx"); err != nil {
+	if err := l.InspectHTTPModules(exec.CommandContext(context.Background(), "nginx", "-V")); err != nil {
 		t.Fatal(err)
 	}
 	if path := os.Getenv("NGINX_STREAM_MODULE"); path != "" {

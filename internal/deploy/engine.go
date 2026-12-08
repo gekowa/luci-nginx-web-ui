@@ -121,14 +121,19 @@ func (e *Engine) Status() (out Status, err error) {
 func (e *Engine) diagnosticPath() string {
 	return filepath.Join(e.layout.Prefix, "control", "deployment-error")
 }
+
+// Publication, selection restore, runtime recovery and containment can all
+// fail in one transaction. Bound the sanitized record, not one component.
+const maxDiagnosticBytes = 512
+
 func (e *Engine) lastError() (string, *model.DirectiveError) {
 	f, err := os.Open(e.diagnosticPath())
 	if err != nil {
 		return "", nil
 	}
 	defer f.Close()
-	b, err := io.ReadAll(io.LimitReader(f, 257))
-	if err != nil || len(b) > 256 {
+	b, err := io.ReadAll(io.LimitReader(f, maxDiagnosticBytes+1))
+	if err != nil || len(b) > maxDiagnosticBytes {
 		return "", nil
 	}
 	if len(b) > 0 && b[0] == '{' {
@@ -161,8 +166,8 @@ func (e *Engine) record(err error) error {
 		if at, ok := err.(*model.DirectiveError); ok && at.Public() {
 			data, _ = json.Marshal(at)
 		} else {
-			message := PublicMessage(err.Error())
-			if len(message) > 256 {
+			message := safeMessage(err.Error(), "\n")
+			if len(message) > maxDiagnosticBytes {
 				message = "private operation failed"
 			}
 			data = []byte(message)
@@ -454,8 +459,50 @@ func (e *Engine) resolve(s *selection, g *generation, validate func(string) bool
 	}
 	return out, nil
 }
-func (e *Engine) prepare(ctx context.Context) (nginx.Layout, error) {
-	l := e.layout
+// Pin the trusted executable for both private subprocesses. If procfs is
+// unavailable the normal private check still runs, without capability claims.
+type instanceCheck struct {
+	nginx.Layout
+	binary *os.File
+}
+
+func (l instanceCheck) command(ctx context.Context, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, nginxBin, args...)
+	if l.binary != nil {
+		cmd.Path = "/proc/self/fd/3"
+		cmd.ExtraFiles = []*os.File{l.binary}
+	}
+	return cmd
+}
+
+func (l instanceCheck) close() {
+	if l.binary != nil {
+		l.binary.Close()
+	}
+}
+
+func (e *Engine) checkedInstance(ctx context.Context, l instanceCheck) bool {
+	if l.binary == nil {
+		return false
+	}
+	pid, err := e.service.state(ctx)
+	if err != nil {
+		return false
+	}
+	target := nginxBin // Cold start uses the installed executable.
+	if pid > 0 {
+		target = fmt.Sprintf("/proc/%d/exe", pid)
+	}
+	check, err := l.binary.Stat()
+	if err != nil {
+		return false
+	}
+	instance, err := os.Stat(target)
+	return err == nil && os.SameFile(check, instance)
+}
+
+func (e *Engine) prepare(ctx context.Context) (instanceCheck, error) {
+	l := instanceCheck{Layout: e.layout}
 	if l.Prepare() != nil {
 		return l, errors.New("cannot prepare private nginx runtime")
 	}
@@ -464,7 +511,11 @@ func (e *Engine) prepare(ctx context.Context) (nginx.Layout, error) {
 		return l, errors.New("private nginx log receiver unavailable")
 	}
 	log.Close()
-	if err := l.InspectHTTPModules(ctx, nginxBin); err != nil {
+	if _, err := os.Stat("/proc/self/fd"); err == nil {
+		l.binary, _ = os.Open(nginxBin)
+	}
+	if err := l.InspectHTTPModules(l.command(ctx, "-V")); err != nil {
+		l.close()
 		return l, err
 	}
 	return l, nil
@@ -474,6 +525,7 @@ func (e *Engine) activate(ctx context.Context, s *selection, g generation, valid
 	if err != nil {
 		return err
 	}
+	defer l.close()
 	if err = model.Validate(g.Config); err != nil {
 		return err
 	}
@@ -486,7 +538,7 @@ func (e *Engine) activate(ctx context.Context, s *selection, g generation, valid
 		return errStore
 	}
 	var lines nginx.CheckLines
-	conf, check, err := nginx.RenderCandidate(g.Config, materials, l, id, &lines)
+	conf, check, err := nginx.RenderCandidate(g.Config, materials, l.Layout, id, &lines)
 	if err != nil {
 		return err
 	}
@@ -585,7 +637,7 @@ func (e *Engine) containUnconfirmed(cause error) error {
 	}
 	return cause
 }
-func (e *Engine) syntax(ctx context.Context, check []byte, c model.Config, layout nginx.Layout, lines nginx.CheckLines) error {
+func (e *Engine) syntax(ctx context.Context, check []byte, c model.Config, layout instanceCheck, lines nginx.CheckLines) error {
 	dir, err := os.MkdirTemp(filepath.Dir(e.layout.ProbeSocket), "check-")
 	if err != nil {
 		return errStore
@@ -598,7 +650,7 @@ func (e *Engine) syntax(ctx context.Context, check []byte, c model.Config, layou
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	var diagnostic capped
-	cmd := exec.CommandContext(ctx, nginxBin, "-p", dir, "-c", path, "-e", "/dev/null", "-g", "daemon off;", "-t")
+	cmd := layout.command(ctx, "-p", dir, "-c", path, "-e", "/dev/null", "-g", "daemon off;", "-t")
 	cmd.Dir = dir
 	cmd.Stderr = &diagnostic
 	err = cmd.Run()
@@ -611,7 +663,11 @@ func (e *Engine) syntax(ctx context.Context, check []byte, c model.Config, layou
 	if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() <= 0 {
 		return errors.New("cannot run private nginx configuration check")
 	}
-	return syntaxFailure(diagnostic.b, path, c, layout, lines)
+	err = syntaxFailure(diagnostic.b, path, c, layout.Layout, lines)
+	if at, ok := err.(*model.DirectiveError); ok && (at.Code == directive.ModuleUnavailable || at.Code == directive.VersionUnavailable) && !e.checkedInstance(ctx, layout) {
+		at.Code = directive.CandidateRejected
+	}
+	return err
 }
 
 func syntaxFailure(output []byte, path string, c model.Config, layout nginx.Layout, lines nginx.CheckLines) error {
@@ -797,6 +853,7 @@ func (e *Engine) restoreGeneration(ctx context.Context, s *selection, g generati
 	if err != nil {
 		return err
 	}
+	defer l.close()
 	path := filepath.Join(e.genDir(id), "nginx.conf")
 	if err := e.entry(path); err != nil {
 		return err
@@ -818,7 +875,7 @@ func (e *Engine) restoreGeneration(ctx context.Context, s *selection, g generati
 	// A firmware/build change must not silently reintroduce system temp paths
 	// absent from the build that wrote this immutable configuration.
 	var lines nginx.CheckLines
-	expected, check, err := nginx.RenderCandidate(g.Config, m, l, id, &lines)
+	expected, check, err := nginx.RenderCandidate(g.Config, m, l.Layout, id, &lines)
 	if err != nil {
 		return err
 	}
@@ -837,7 +894,7 @@ func (e *Engine) restoreGeneration(ctx context.Context, s *selection, g generati
 		if err != nil {
 			return errStore
 		}
-		b, err := nginx.Render(g.Config, m, l, barrier)
+		b, err := nginx.Render(g.Config, m, l.Layout, barrier)
 		if err != nil {
 			return err
 		}

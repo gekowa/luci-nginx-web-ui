@@ -4,7 +4,6 @@ package nginx
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -37,8 +36,8 @@ type absentModules struct{ fastcgi, uwsgi, scgi bool }
 // InspectHTTPModules reads -V from the same trusted executable that will
 // load the config. Without inspection, all private paths are emitted: a
 // reduced build fails closed rather than writing to shared directories.
-func (l *Layout) InspectHTTPModules(ctx context.Context, binary string) error {
-	output, err := exec.CommandContext(ctx, binary, "-V").CombinedOutput()
+func (l *Layout) InspectHTTPModules(versionCommand *exec.Cmd) error {
+	output, err := versionCommand.CombinedOutput()
 	if err != nil {
 		l.absent = absentModules{}
 		l.profile = buildProfile{}
@@ -188,12 +187,12 @@ func renderConfigs(c model.Config, materials map[string]cert.Material, paths Lay
 		return nil, nil, errors.New("invalid nginx generation")
 	}
 	c = c.Canonical()
-	owner := projectionOwner(c)
-	live, err := renderConfig(c, materials, paths, generation, nil, owner, nil)
+	limited := hasNativeRows(c)
+	live, err := renderConfig(c, materials, paths, generation, nil, limited, nil)
 	if err != nil || !check {
 		return live, nil, err
 	}
-	validation, err := renderConfig(c, materials, paths, generation, make(validationListeners), owner, lines)
+	validation, err := renderConfig(c, materials, paths, generation, make(validationListeners), limited, lines)
 	if err != nil {
 		if lines != nil {
 			*lines = CheckLines{}
@@ -224,8 +223,8 @@ func (v validationListeners) address(ep model.Endpoint, protocol string) string 
 	return name
 }
 
-func renderConfig(c model.Config, materials map[string]cert.Material, paths Layout, generation string, listeners validationListeners, owner *model.DirectiveError, lines *CheckLines) ([]byte, error) {
-	b := configBuffer{buf: new(bytes.Buffer), at: owner, lines: lines}
+func renderConfig(c model.Config, materials map[string]cert.Material, paths Layout, generation string, listeners validationListeners, limited bool, lines *CheckLines) ([]byte, error) {
+	b := configBuffer{buf: new(bytes.Buffer), limited: limited, lines: lines}
 	hasStream := false
 	for _, s := range c.Streams {
 		if s.Enabled {

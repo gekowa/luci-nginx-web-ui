@@ -2,6 +2,7 @@ package nginx
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -232,16 +233,21 @@ const maxCandidateBytes = 2 << 20
 type configBuffer struct {
 	buf *bytes.Buffer
 	at  *model.DirectiveError
+	limited bool
 	err error
 	lines *CheckLines
 	markedBytes, markedLine int
 }
 
 func (b *configBuffer) reserve(n int) error {
-	if b.err == nil && b.at != nil && n > maxCandidateBytes-b.buf.Len() {
-		pos := *b.at
-		pos.Code = directive.InvalidBlock
-		b.err = &pos
+	if b.err == nil && b.limited && n > maxCandidateBytes-b.buf.Len() {
+		if b.at == nil {
+			b.err = errors.New("generated configuration exceeds size limit")
+		} else {
+			pos := *b.at
+			pos.Code = directive.InvalidBlock
+			b.err = &pos
+		}
 	}
 	return b.err
 }
@@ -260,8 +266,8 @@ func (b *configBuffer) WriteString(s string) (int, error) {
 	return b.buf.WriteString(s)
 }
 
-func projectionOwner(c model.Config) *model.DirectiveError {
-	for i, s := range c.Sites {
+func hasNativeRows(c model.Config) bool {
+	for _, s := range c.Sites {
 		if !s.Enabled {
 			continue
 		}
@@ -270,14 +276,14 @@ func projectionOwner(c model.Config) *model.DirectiveError {
 			if j >= 0 {
 				rows = s.Paths[j].ExtraParams
 			}
-			for k, r := range rows {
+			for _, r := range rows {
 				if !directive.IsLegacy(r.Name) {
-					return &model.DirectiveError{SiteIndex: i, PathIndex: j, RowPath: []int{k}}
+					return true
 				}
 			}
 		}
 	}
-	return nil
+	return false
 }
 
 type statementWriter struct {
@@ -292,19 +298,13 @@ func writeLocationParams(b *bytes.Buffer, rows []model.HTTPParam, layout Layout)
 	if err != nil {
 		return err
 	}
-	buf := configBuffer{buf: b}
-	if len(rules) != 0 {
-		buf.at = &rules[0].at
-	}
+	buf := configBuffer{buf: b, limited: len(rules) != 0}
 	w := statementWriter{b: &buf}
 	return w.rows(rules, "      ")
 }
 
 func (w statementWriter) rows(rows []*rule, indent string) error {
 	for _, r := range rows {
-		if w.b.at != nil && !directive.IsLegacy(r.Name) {
-			w.b.at = &r.at
-		}
 		w.b.mark(r)
 		w.b.WriteString(indent)
 		w.b.WriteString(r.line)
@@ -315,10 +315,11 @@ func (w statementWriter) rows(rows []*rule, indent string) error {
 			if err := w.rows(r.kids, indent+"  "); err != nil {
 				return err
 			}
-			w.b.WriteString(indent)
 			w.b.mark(r)
+			w.b.WriteString(indent)
 			w.b.WriteString("}\n")
 		}
+		w.b.at = nil
 		if w.b.err != nil {
 			return w.b.err
 		}
@@ -470,7 +471,7 @@ func (w statementWriter) proxyBody(rows []*rule, exact bool, indent string) erro
 			if err != nil {
 				return err
 			}
-			if err := w.child(r, "location = "+bare, owner, true, indent); err != nil {
+			if err := w.child(nil, "location = "+bare, owner, true, indent); err != nil {
 				return err
 			}
 		}
@@ -486,13 +487,14 @@ func (w statementWriter) proxyBody(rows []*rule, exact bool, indent string) erro
 }
 
 func (w statementWriter) child(r *rule, head string, rows []*rule, exact bool, indent string) error {
-	w.b.at = &r.at
 	w.b.mark(r)
 	fmt.Fprintf(w.b, "%s%s {\n", indent, head)
+	w.b.at = nil
 	if err := w.proxyBody(rows, exact, indent+"  "); err != nil {
 		return err
 	}
 	w.b.mark(r)
 	fmt.Fprintf(w.b, "%s}\n", indent)
+	w.b.at = nil
 	return w.b.err
 }

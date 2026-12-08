@@ -37,6 +37,7 @@ import (
 // executable, reload/stop, fresh socket probes and all business traffic are real.
 type child struct {
 	layout nginx.Layout
+	binary string
 	cmd    *exec.Cmd
 	done   chan error
 }
@@ -54,7 +55,11 @@ func (c *child) state(context.Context) (int, error) {
 	}
 }
 func (c *child) start(context.Context) error {
-	c.cmd = exec.Command("/usr/sbin/nginx", "-p", c.layout.Prefix, "-c", filepath.Join(c.layout.Prefix, "control", "run.conf"), "-e", "/dev/null", "-g", "daemon off;")
+	binary := c.binary
+	if binary == "" {
+		binary = nginxBin
+	}
+	c.cmd = exec.Command(binary, "-p", c.layout.Prefix, "-c", filepath.Join(c.layout.Prefix, "control", "run.conf"), "-e", "/dev/null", "-g", "daemon off;")
 	if err := c.cmd.Start(); err != nil {
 		c.cmd = nil
 		return err
@@ -215,6 +220,46 @@ func TestDirectiveDiagnosticRetainsService(t *testing.T) {
 			r.response(t)
 		})
 	}
+}
+
+func TestDirectiveDiagnosticDifferentMaster(t *testing.T) {
+	profile, err := exec.Command(nginxBin, "-V").CombinedOutput()
+	if err != nil || !bytes.Contains(profile, []byte("nginx version: nginx/1.22.1\n")) {
+		t.Skip("requires the isolated 1.22.1 fixture")
+	}
+	ctx := context.Background()
+	r := newRig(t)
+	// Launch a real master from another inode, as after a package replaces
+	// nginx on disk. Do not modify the installed executable or any service.
+	exe, err := os.ReadFile(nginxBin)
+	if err != nil {
+		t.Fatal("cannot read fixture executable")
+	}
+	copyPath := filepath.Join(t.TempDir(), "nginx")
+	if err := os.WriteFile(copyPath, exe, 0700); err != nil {
+		t.Fatal("cannot create fixture executable")
+	}
+	r.e.service = &child{layout: r.e.layout, binary: copyPath}
+	rev := r.save(t, 0)
+	if err := r.e.Apply(ctx, rev); err != nil {
+		t.Fatal("could not establish alternative master")
+	}
+	before, err := r.e.Status()
+	if err != nil || !before.Running {
+		t.Fatal("fixture not serving")
+	}
+	r.response(t)
+	r.cfg.Sites[0].ExtraParams = []model.HTTPParam{{Name: "add_header_inherit", Value: "merge"}}
+	err = r.e.Apply(ctx, r.save(t, rev))
+	var at *model.DirectiveError
+	if !errors.As(err, &at) || at.Error() != "candidate-rejected" || at.SiteIndex != 0 || at.PathIndex != -1 || fmt.Sprint(at.RowPath) != "[0]" {
+		t.Fatal("check attributed a different executable's capability to the master")
+	}
+	after, err := r.e.Status()
+	if err != nil || after.MasterPID != before.MasterPID || after.ActiveGeneration != before.ActiveGeneration || after.LastError != "candidate-rejected" {
+		t.Fatal("mismatched master lost its selection or safe status")
+	}
+	r.response(t)
 }
 
 // An unassigned business IP must fail when the named instance really tries to

@@ -113,6 +113,7 @@ func writeHTTP(b *configBuffer, c model.Config, materials map[string]cert.Materi
 				b.WriteString("      ")
 				b.WriteString(r.line)
 				b.WriteString(";\n")
+				b.at = nil
 			} else {
 				defaults = append(defaults, r)
 			}

@@ -411,6 +411,8 @@ func TestDirectiveBuildEvidence(t *testing.T) {
 	c.Sites = []model.Site{{ID: "test", Enabled: true, Domains: []string{"fixture.invalid"}, Listen: ep, Paths: []model.PathRule{{Prefix: "/", Scheme: "http", Backend: ep}}}}
 	for _, tc := range []struct{ build, flags, name, value, reason string; want directive.Code }{
 		{"1.25.0", "--without-http_access_module", "deny", "all", `unknown directive "deny"`, directive.ModuleUnavailable},
+		{"1.25.0", "", "http2_chunk_size", "4k", `unknown directive "http2_chunk_size"`, directive.ModuleUnavailable},
+		{"1.25.0", "--with-http_v2_module", "http2_chunk_size", "4k", `unknown directive "http2_chunk_size"`, directive.CandidateRejected},
 		{"1.25.0", "--with-cc-opt='-g --without-http_access_module -O2'", "deny", "all", `unknown directive "deny"`, directive.CandidateRejected},
 		{"1.30.0", "--with-http_image_filter_module", "image_filter_buffer", "517k", `unknown directive "image_filter_buffer"`, directive.CandidateRejected},
 		{"1.30.0", "", "add_header_inherit", "merge", `unknown directive "add_header_inherit"`, directive.CandidateRejected},
@@ -434,5 +436,55 @@ func TestDirectiveBuildEvidence(t *testing.T) {
 		if at == nil || at.Code != tc.want || at.SiteIndex != 0 || at.PathIndex != -1 || !slices.Equal(at.RowPath, []int{0}) {
 			t.Fatal("claimed unsupported availability or lost site-default ownership")
 		}
+	}
+}
+
+func TestDirectiveGeneratedOverflowUnlocated(t *testing.T) {
+	c := model.DefaultConfig()
+	s := model.Site{ID: "one", Domains: []string{"one.invalid"}, Listen: model.Endpoint{Host: "127.0.0.1", Port: 8080}, Enabled: true}
+	// Each submitted slash path also produces a generated slashless exact.
+	for i := 0; i < 384; i++ {
+		s.Paths = append(s.Paths, model.PathRule{Prefix: fmt.Sprintf("/%d/%s/", i, strings.Repeat("a", 3072)), Scheme: "http", Backend: s.Listen})
+	}
+	c.Sites = []model.Site{s, {ID: "two", Domains: []string{"two.invalid"}, Listen: s.Listen, Enabled: true,
+		ExtraParams: []model.HTTPParam{{Name: "add_header", Value: "X-Fixture sample"}}}}
+	live, check, err := RenderCandidate(c, nil, NewLayout("/var/run/nginx-webui"), "gen", nil)
+	var at *model.DirectiveError
+	if err == nil || err.Error() != "generated configuration exceeds size limit" || live != nil || check != nil || errors.As(err, &at) {
+		t.Fatal("generated overflow leaked a twin or blamed an unrelated row")
+	}
+}
+
+func TestDirectiveSyntheticSource(t *testing.T) {
+	c := model.DefaultConfig()
+	ep := model.Endpoint{Host: "127.0.0.1", Port: 8080}
+	c.Sites = []model.Site{{ID: "one", Domains: []string{"one.invalid"}, Listen: ep, Enabled: true,
+		ExtraParams: []model.HTTPParam{{Name: "proxy_set_header", Value: "X-Fixture sample"}},
+		Paths: []model.PathRule{{Prefix: "/", Scheme: "http", Backend: ep, ExtraParams: []model.HTTPParam{{Name: "location", Value: "/child/"}}}}}}
+	l := NewLayout("/var/run/nginx-webui")
+	var lines CheckLines
+	_, check, err := RenderCandidate(c, nil, l, "gen", &lines)
+	if err != nil {
+		t.Fatal("fixture failed to render")
+	}
+	inShim, copied, closed := false, false, false
+	for i, text := range strings.Split(string(check), "\n") {
+		s := strings.TrimSpace(text)
+		at := lines.Rejection(l, i+1, "")
+		switch {
+		case s == "location = /child {":
+			inShim = true
+			if at != nil { t.Fatal("synthetic opener claimed a source row") }
+		case inShim && s == "proxy_set_header X-Fixture sample;":
+			copied = at != nil && at.PathIndex == -1 && slices.Equal(at.RowPath, []int{0})
+		case inShim && s == "}":
+			if at != nil { t.Fatal("synthetic closer claimed a source row") }
+			inShim, closed = false, true
+		case s == "location /child/ {":
+			if at == nil || at.PathIndex != 0 || !slices.Equal(at.RowPath, []int{0}) { t.Fatal("authored opener lost its source") }
+		}
+	}
+	if !closed || !copied {
+		t.Fatal("missing synthetic projection or its authored source")
 	}
 }

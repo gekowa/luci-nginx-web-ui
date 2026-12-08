@@ -14,28 +14,35 @@ var qualifiedDiagnostic = regexp.MustCompile(`^(?:certificate [A-Za-z0-9][A-Za-z
 
 // PublicMessage is the allowlist shared by deployment persistence and RPC.
 func PublicMessage(s string) string {
+	return safeMessage(s, "; ")
+}
+
+// Persist joined components with their original line boundary. Existing
+// atomic messages can contain semicolons, so the display string is not a
+// serialization format. Revalidate each component when reading the record.
+func safeMessage(s, separator string) string {
 	if s == "" {
 		return ""
 	}
 	if before, after, ok := strings.Cut(s, "; confirmed runtime recovery failed: "); ok {
-		return PublicMessage(before) + "; confirmed runtime recovery failed: " + PublicMessage(after)
+		return safeMessage(before, separator) + "; confirmed runtime recovery failed: " + safeMessage(after, separator)
 	}
 	if cause, ok := strings.CutSuffix(s, "; could not stop unconfirmed instance"); ok {
-		return PublicMessage(cause) + "; could not stop unconfirmed instance"
+		return safeMessage(cause, separator) + "; could not stop unconfirmed instance"
 	}
 	if strings.Contains(s, "\n") {
 		var parts []string
 		for _, line := range strings.Split(s, "\n") {
-			v := PublicMessage(line)
+			v := safeMessage(line, separator)
 			if len(parts) == 0 || parts[len(parts)-1] != v {
 				parts = append(parts, v)
 			}
 		}
-		return strings.Join(parts, "; ")
+		return strings.Join(parts, separator)
 	}
 	if head, tail, ok := strings.Cut(s, ": "); ok {
 		if head == "certificate leaf" || head == "certificate chain" || strings.HasPrefix(head, "certificate ") && identifier.MatchString(strings.TrimPrefix(head, "certificate ")) {
-			return head + ": " + PublicMessage(tail)
+			return head + ": " + safeMessage(tail, separator)
 		}
 	}
 	if directive.Code(s).Public() {
@@ -48,6 +55,7 @@ func PublicMessage(s string) string {
 		"cannot establish draft certificate references", "cannot prepare private nginx runtime",
 		"private nginx log receiver unavailable", "cannot inspect nginx build configuration",
 		"cannot run private nginx configuration check",
+		"generated configuration exceeds size limit",
 		"nginx build configuration missing", "unsupported nginx build option encoding",
 		"ambiguous nginx build configuration", "ambiguous nginx module exclusions", "cannot durably restore confirmed selection",
 		"nginx could not bind candidate listener", "nginx listener address is not available", "nginx could not resolve configured backend",
