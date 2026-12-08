@@ -70,12 +70,14 @@ func TestLocationHeaderTraffic(t *testing.T) {
 func TestLocationVariableTraffic(t *testing.T) {
 	f := newFixture(t)
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Origin-Mode", r.Header.Get("X-Mode"))
 		fmt.Fprint(w, r.Header.Get("X-Long"))
 	}))
 	defer up.Close()
 	ep := f.reserve(t, false)
 	parent := model.PathRule{Prefix: "/", Scheme: "http", Backend: endpoint(up.Listener.Addr())}
 	child := parent
+	parent.ExtraParams = []model.HTTPParam{{Name: "location", Value: "/inside", Children: []model.HTTPParam{{Name: "proxy_set_header", Value: "X-Mode $nw_user_mode"}}}}
 	child.Prefix = "/override"
 	child.ExtraParams = []model.HTTPParam{
 		{Name: "set", Value: "$nw_user_mode changed"},
@@ -93,6 +95,10 @@ func TestLocationVariableTraffic(t *testing.T) {
 	status, body, _ := request(t, cl, "http://one.test/", "one.test")
 	if status != 200 || body != strings.Repeat("http", 580) {
 		t.Fatal("long checked complex value did not reach the origin", status)
+	}
+	status, _, h := request(t, cl, "http://one.test/inside", "one.test")
+	if status != 200 || h.Get("X-Origin-Mode") != "base" {
+		t.Fatal("authored child lost its inherited rewrite assignment", status)
 	}
 	status, _, _ = request(t, cl, "http://one.test/override", "one.test")
 	if status != 204 {
@@ -113,8 +119,7 @@ func TestLocationBlockTraffic(t *testing.T) {
 	s.Redirect = &redirect
 	s.ExtraParams = []model.HTTPParam{
 		{Name: "add_header", Value: "X-Owner business always"},
-		{Name: "set", Value: "$nw_user_scope business"},
-		{Name: "proxy_set_header", Value: "X-Scope $nw_user_scope"},
+		{Name: "proxy_set_header", Value: "X-Scope business"},
 		{Name: "limit_except", Value: "GET", Children: []model.HTTPParam{{Name: "deny", Value: "all"}}},
 		{Name: "location", Value: "/app/nested/", Children: []model.HTTPParam{{Name: "add_header", Value: "X-Nested yes"}}},
 		{Name: "location", Value: "= /app/exact/"},
@@ -150,7 +155,7 @@ func TestLocationBlockTraffic(t *testing.T) {
 		owner  string
 	}{
 		{cl, "https://one.test/app/", 200, "origin:business", "business"},
-		{cl, "https://one.test/app/nested/item", 200, "origin:business", "business"},
+		{cl, "https://one.test/app/nested/item", 200, "origin:business", ""},
 		{cl, "https://one.test/app/nested", 200, "origin:business", "business"},
 		{cl, "https://one.test/app/exact", 200, "origin:business", "business"},
 		{cl, "https://one.test/app", 404, "", ""},
@@ -162,6 +167,74 @@ func TestLocationBlockTraffic(t *testing.T) {
 		if status != tc.status || h.Get("X-Owner") != tc.owner || tc.body != "" && body != tc.body {
 			t.Errorf("%s: %d %q %v", tc.url, status, body, h)
 		}
+	}
+}
+
+func TestLocationNativeScopeTraffic(t *testing.T) {
+	f := newFixture(t)
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "origin:"+r.Header.Get("X-Mode"))
+	}))
+	defer up.Close()
+	ep := f.reserve(t, false)
+	path := model.PathRule{Prefix: "/", Scheme: "http", Backend: endpoint(up.Listener.Addr())}
+	plain := func(id string, rows []model.HTTPParam) model.Site {
+		return model.Site{ID: id, Enabled: true, Domains: []string{id + ".test"}, Listen: ep, Paths: []model.PathRule{path}, ExtraParams: rows}
+	}
+	acl := plain("acl", []model.HTTPParam{
+		{Name: "allow", Value: "127.0.0.1"}, {Name: "deny", Value: "all"},
+		{Name: "location", Value: "/sub", Children: []model.HTTPParam{{Name: "deny", Value: "all"}}},
+		{Name: "location", Value: "/subitem/", Children: []model.HTTPParam{{Name: "allow", Value: "127.0.0.1"}}},
+	})
+	types := plain("types", []model.HTTPParam{
+		{Name: "types", Children: []model.HTTPParam{{Name: "application/x-parent", Value: "fixture"}}},
+		{Name: "return", Value: "200 typed"},
+		{Name: "location", Value: "/custom", Children: []model.HTTPParam{{Name: "types", Children: []model.HTTPParam{{Name: "application/x-child", Value: "fixture"}}}}},
+		{Name: "location", Value: "/empty", Children: []model.HTTPParam{{Name: "types"}}},
+	})
+	quoted := "a " + strings.Repeat("b", 4092)
+	body := plain("body", []model.HTTPParam{{Name: "proxy_set_body", Value: `"` + quoted + `"`}})
+	reader := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, err := io.ReadAll(r.Body)
+		if err != nil {
+			http.Error(w, "read failed", 500)
+			return
+		}
+		w.Write(data)
+	}))
+	defer reader.Close()
+	body.Paths[0].Backend = endpoint(reader.Listener.Addr())
+	method := plain("method", []model.HTTPParam{
+		{Name: "limit_except", Value: "GET", Children: []model.HTTPParam{{Name: "allow", Value: "127.0.0.1"}, {Name: "deny", Value: "all"}}},
+		{Name: "proxy_set_header", Value: "X-Mode accepted"},
+		{Name: "location", Value: "/child"},
+	})
+	f.cfg.Sites = []model.Site{acl, types, body, method}
+	f.start(t)
+	cl := f.client(ep, "")
+	for _, tc := range []struct {
+		host, uri string
+		status    int
+		ct, body  string
+	}{
+		{"acl.test", "/", 200, "", "origin:"}, {"acl.test", "/sub/path", 403, "", ""},
+		{"acl.test", "/subitem", 403, "", ""}, {"acl.test", "/subitem/", 200, "", "origin:"},
+		{"types.test", "/root.fixture", 200, "application/x-parent", "typed"}, {"types.test", "/custom/a.fixture", 200, "application/x-child", "typed"},
+		{"types.test", "/empty/a.fixture", 200, "text/plain", "typed"}, {"body.test", "/", 200, "", quoted},
+	} {
+		code, b, h := request(t, cl, "http://"+tc.host+tc.uri, tc.host)
+		if code != tc.status || tc.body != "" && b != tc.body || tc.ct != "" && h.Get("Content-Type") != tc.ct {
+			t.Errorf("%s%s: status=%d type=%q bytes=%d", tc.host, tc.uri, code, h.Get("Content-Type"), len(b))
+		}
+	}
+	resp, err := cl.Post("http://method.test/child", "text/plain", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(resp.Body)
+	if err != nil || resp.StatusCode != 200 || string(data) != "origin:accepted" {
+		t.Fatal("request admitted by method controls lost its upstream settings", resp.StatusCode, err)
 	}
 }
 

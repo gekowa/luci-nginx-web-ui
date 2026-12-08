@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -165,6 +166,70 @@ func TestLocationMethodPhaseConflict(t *testing.T) {
 	var pos *model.DirectiveError
 	if !errors.As(err, &pos) || pos.Code != directive.ManagedConflict || pos.PathIndex != 0 || len(pos.RowPath) != 3 || pos.RowPath[0] != 0 || pos.RowPath[1] != 0 || pos.RowPath[2] != 0 {
 		t.Fatal("rewrite response precedes the inherited method gate", err)
+	}
+}
+
+func TestLocationNativePhaseConflicts(t *testing.T) {
+	c := model.DefaultConfig()
+	s := model.Site{ID: "one", Enabled: true, Domains: []string{"app.test"}, Listen: model.Endpoint{Host: "127.0.0.1", Port: 8080}}
+	s.Paths = []model.PathRule{{Prefix: "/", Scheme: "http", Backend: s.Listen}}
+	for _, tc := range []struct {
+		parent, child model.HTTPParam
+		path          int
+		coords        []int
+	}{
+		{model.HTTPParam{Name: "return", Value: "200 ok"}, model.HTTPParam{Name: "deny", Value: "all"}, -1, []int{0}},
+		{model.HTTPParam{Name: "deny", Value: "all"}, model.HTTPParam{Name: "if", Value: "($scheme)", Children: []model.HTTPParam{{Name: "return", Value: "200 ok"}}}, 0, []int{0, 0, 0}},
+		{model.HTTPParam{Name: "limit_except", Value: "GET", Children: []model.HTTPParam{{Name: "allow", Value: "127.0.0.1"}}}, model.HTTPParam{Name: "set", Value: "$nw_user_mode active"}, 0, []int{0, 0}},
+	} {
+		s.ExtraParams = []model.HTTPParam{tc.parent}
+		s.Paths[0].ExtraParams = []model.HTTPParam{{Name: "location", Value: "/child", Children: []model.HTTPParam{tc.child}}}
+		c.Sites = []model.Site{s}
+		live, check, err := RenderCandidate(c, nil, NewLayout("/var/run/nginx-webui"), "g1")
+		var pos *model.DirectiveError
+		if len(live) != 0 || len(check) != 0 || !errors.As(err, &pos) || pos.Code != directive.ManagedConflict || pos.PathIndex != tc.path || !slices.Equal(pos.RowPath, tc.coords) {
+			t.Errorf("%s/%s: expected originating row, got %v", tc.parent.Name, tc.child.Name, err)
+		}
+	}
+}
+
+func TestLocationNativeHeaderModes(t *testing.T) {
+	c := model.DefaultConfig()
+	s := model.Site{ID: "one", Enabled: true, Domains: []string{"app.test"}, Listen: model.Endpoint{Host: "127.0.0.1", Port: 8080}}
+	s.Paths = []model.PathRule{{Prefix: "/", Scheme: "http", Backend: s.Listen}}
+	s.ExtraParams = []model.HTTPParam{{Name: "add_header", Value: "X-Parent one"}, {Name: "add_trailer", Value: "X-Trailer one"},
+		{Name: "location", Value: "/child/", Children: []model.HTTPParam{{Name: "add_header_inherit", Value: "off"}, {Name: "add_trailer_inherit", Value: "merge"}, {Name: "add_header", Value: "X-Local local"}, {Name: "add_trailer", Value: "X-Child two"}, {Name: "location", Value: "/child/deep/"}}}}
+	c.Sites = []model.Site{s}
+	live, check, err := RenderCandidate(c, nil, NewLayout("/var/run/nginx-webui"), "g1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, out := range [][]byte{live, check} {
+		for _, line := range []string{"add_header X-Parent one;", "add_trailer X-Trailer one;", "add_header_inherit off;", "add_trailer_inherit merge;", "add_trailer X-Child two;"} {
+			if strings.Count(string(out), line) != 1 {
+				t.Errorf("replayed or missing native directive %s", line)
+			}
+		}
+		_, shim, ok := strings.Cut(string(out), "location = /child/deep {")
+		shim, _, _ = strings.Cut(shim, "location /child/deep/ {")
+		if !ok || !strings.Contains(shim, "add_header X-Local local;") || strings.Contains(shim, "add_trailer X-Child two;") || strings.Count(string(out), "add_header X-Local local;") != 2 {
+			t.Error("parent-mirroring exact scope lost local off-mode metadata or replayed merge-mode rows")
+		}
+	}
+}
+
+func TestLocationAmbiguousSlashlessOwner(t *testing.T) {
+	c := model.DefaultConfig()
+	s := model.Site{ID: "one", Enabled: true, Domains: []string{"app.test"}, Listen: model.Endpoint{Host: "127.0.0.1", Port: 8080}}
+	s.Paths = []model.PathRule{{Prefix: "/", Scheme: "http", Backend: s.Listen, ExtraParams: []model.HTTPParam{
+		{Name: "location", Value: "/a", Children: []model.HTTPParam{{Name: "add_header", Value: "X-Middle one"}, {Name: "location", Value: "/ab", Children: []model.HTTPParam{{Name: "add_header", Value: "X-Leaf two"}}}}},
+		{Name: "location", Value: "/abc/"},
+	}}}
+	c.Sites = []model.Site{s}
+	_, _, err := RenderCandidate(c, nil, NewLayout("/var/run/nginx-webui"), "g1")
+	var pos *model.DirectiveError
+	if !errors.As(err, &pos) || pos.Code != directive.ManagedConflict || pos.PathIndex != 0 || !slices.Equal(pos.RowPath, []int{1}) {
+		t.Fatal("cannot mirror several native ancestors at a synthetic sibling", err)
 	}
 }
 

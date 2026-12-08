@@ -48,8 +48,14 @@ func compileRows(rows []model.HTTPParam, scope directive.Context, at model.Direc
 			b.WriteByte(' ')
 			start := b.Len()
 			writeArgument(&b, a, l)
-			// Leave room for a delimiter in ngx_conf_read_token's buffer.
-			if b.Len()-start >= 4096 {
+			// ngx_conf_read_token advances its start past an opening quote;
+			// the closing quote (or the bare argument's following separator)
+			// terminates the token in the 4096-byte lexer buffer.
+			token := b.Bytes()[start:]
+			if len(token) != 0 && (token[0] == '"' || token[0] == '\'') {
+				token = token[1:]
+			}
+			if len(token) >= 4096 {
 				return nil, r.fail(directive.InvalidArguments)
 			}
 		}
@@ -272,8 +278,10 @@ func projectionOwner(c model.Config) *model.DirectiveError {
 }
 
 type statementWriter struct {
-	b     *configBuffer
-	route *model.PathRule
+	b                       *configBuffer
+	route                   *model.PathRule
+	addressGate             bool
+	headersOff, trailersOff bool
 }
 
 func writeLocationParams(b *bytes.Buffer, rows []model.HTTPParam, layout Layout) error {
@@ -331,9 +339,21 @@ func (r *rule) location() (string, bool) {
 	return r.Args[len(r.Args)-1].Text, len(r.Args) == 2 && r.Args[0].Text == "="
 }
 
-// Find the scope that owned the bare URI before nginx's implicit slash
-// redirect. Exact siblings win, then longest prefix, recursively.
-func bareScope(settings, locations []*rule, uri string) ([]*rule, error) {
+// A physical child inherits most module configuration directly from nginx.
+// Only the managed request header array, method mask and rewrite program
+// need explicit projection. Keep their relative declaration order.
+func projectedSettings(settings []*rule) []*rule {
+	var rows []*rule
+	for _, r := range settings {
+		switch r.Name {
+		case "proxy_set_header", "limit_except", "set", "return", "rewrite", "if", "break":
+			rows = append(rows, r)
+		}
+	}
+	return rows
+}
+
+func matchingLocation(locations []*rule, uri string) *rule {
 	var best *rule
 	longest := -1
 	for _, r := range locations {
@@ -347,27 +367,54 @@ func bareScope(settings, locations []*rule, uri string) ([]*rule, error) {
 			best, longest = r, len(path)
 		}
 	}
-	if best == nil {
-		return settings, nil
-	}
-	merged, err := mergeRules(settings, best.kids)
-	if err != nil {
-		return nil, err
-	}
-	base, nested := splitRules(merged)
-	return bareScope(base, nested, uri)
+	return best
 }
 
-// Access-phase method controls cannot authorize a response already produced
-// in the rewrite phase. Check the effective scope, including inherited ifs.
-func earlyResponse(rows []*rule) *rule {
+func (w statementWriter) bareScope(parent, projected, locations []*rule, uri string, slash *rule) ([]*rule, error) {
+	best := matchingLocation(locations, uri)
+	if best == nil {
+		// A parent-mirroring shim is not an authored child. With explicit
+		// off, native inheritance would drop the parent's own response
+		// metadata at the bare URI. Off also ensures replaying only these
+		// local rows cannot duplicate inherited values. On/merge need none.
+		mirror := projected[:len(projected):len(projected)]
+		if w.headersOff || w.trailersOff {
+			for _, r := range parent {
+				if w.headersOff && r.Name == "add_header" || w.trailersOff && r.Name == "add_trailer" {
+					mirror = append(mirror, r)
+				}
+			}
+		}
+		return mirror, nil
+	}
+	// The shim and a direct sibling share a native parent. Copy only the
+	// sibling's own settings; response/MIME/access inheritance is identical.
+	// A deeper owner needs intermediate native module scopes that cannot be
+	// nested in this exact shim. Do not guess at their merge functions.
+	settings, nested := splitRules(best.kids)
+	if matchingLocation(nested, uri) != nil {
+		return nil, slash.fail(directive.ManagedConflict)
+	}
+	return mergeRules(projected, settings)
+}
+
+// In a method gate's anonymous location the enclosing rewrite program does
+// not execute. Return the originating row, including actions inside an if.
+func rewriteAction(rows []*rule, responsesOnly bool) *rule {
 	for _, r := range rows {
 		switch r.Name {
 		case "return", "rewrite":
 			return r
+		case "set", "break":
+			if !responsesOnly {
+				return r
+			}
 		case "if":
-			if child := earlyResponse(r.kids); child != nil {
+			if child := rewriteAction(r.kids, responsesOnly); child != nil {
 				return child
+			}
+			if !responsesOnly {
+				return r
 			}
 		}
 	}
@@ -377,8 +424,21 @@ func earlyResponse(rows []*rule) *rule {
 func (w statementWriter) proxyBody(rows []*rule, exact bool, indent string) error {
 	fmt.Fprintf(w.b, "%sproxy_pass %s://%s;\n", indent, w.route.Scheme, backendAddress(w.route.Backend))
 	settings, children := splitRules(rows)
-	if slices.ContainsFunc(settings, func(r *rule) bool { return r.Name == "limit_except" && len(r.kids) != 0 }) {
-		if r := earlyResponse(settings); r != nil {
+	method := false
+	for _, r := range settings {
+		switch r.Name {
+		case "allow", "deny":
+			w.addressGate = true
+		case "limit_except":
+			method = true
+		case "add_header_inherit":
+			w.headersOff = r.Args[0].Text == "off"
+		case "add_trailer_inherit":
+			w.trailersOff = r.Args[0].Text == "off"
+		}
+	}
+	if method || w.addressGate {
+		if r := rewriteAction(settings, !method); r != nil {
 			return r.fail(directive.ManagedConflict)
 		}
 	}
@@ -386,9 +446,10 @@ func (w statementWriter) proxyBody(rows []*rule, exact bool, indent string) erro
 		return err
 	}
 	writeManagedProxy(w.b, *w.route, indent)
-	if exact {
+	if exact || len(children) == 0 {
 		return nil
 	}
+	projected := projectedSettings(settings)
 	claimed := map[string]bool{}
 	for _, r := range children {
 		path, _ := r.location()
@@ -398,7 +459,7 @@ func (w statementWriter) proxyBody(rows []*rule, exact bool, indent string) erro
 		path, exactChild := r.location()
 		if bare, slash := strings.CutSuffix(path, "/"); slash && !claimed[bare] {
 			claimed[bare] = true
-			owner, err := bareScope(settings, children, bare)
+			owner, err := w.bareScope(settings, projected, children, bare, r)
 			if err != nil {
 				return err
 			}
@@ -406,7 +467,7 @@ func (w statementWriter) proxyBody(rows []*rule, exact bool, indent string) erro
 				return err
 			}
 		}
-		child, err := mergeRules(settings, r.kids)
+		child, err := mergeRules(projected, r.kids)
 		if err != nil {
 			return err
 		}
